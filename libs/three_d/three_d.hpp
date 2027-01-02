@@ -340,6 +340,9 @@ struct Particle3DValue {
   ParticleShape3D shape=ParticleShape3D::Soft;
   /// @brief Any number; its low three bits pick one of eight versions of Puff.
   uint8_t variant=0;
+  /// @brief Compare its depth as if it were this many times closer to the camera, so that scenery does not
+  /// hide it. For effects on something the player holds.
+  float closer=1;
 };
 /// @brief What the renderer reserves for particles.
 struct ParticleLimits3D {
@@ -351,7 +354,7 @@ struct ParticleLimits3D {
   uint32_t pixels=0;
   /// @brief Most see-through pictures in one frame (ParticleImage3DValue), up to 1024.
   uint16_t images=0;
-  /// @brief Most see-through meshes in one frame (ParticleMesh3DValue), up to 256.
+  /// @brief Most see-through meshes in one frame (ParticleMesh3DValue), up to 1024.
   uint16_t meshes=0;
   /// @brief Most triangles of all those meshes together, up to 4096.
   uint16_t mesh_triangles=0;

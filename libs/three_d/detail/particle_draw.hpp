@@ -265,7 +265,7 @@ public:
       sprite.mirror_x = particle.variant & 1 ? image_size - 1 : 0;
       sprite.mirror_y = particle.variant & 2 ? image_size - 1 : 0;
       sprite.image = particle.shape == ParticleShape3D::Puff ? &images_->puff[particle.variant >> 2 & 1] : &images_->soft;
-      order_[count_] = {distance, uint16_t(count_)};
+      order_[count_] = {distance / particle.closer, uint16_t(count_)};
       ++count_;
     }
     order_count_ = count_;
@@ -375,8 +375,11 @@ private:
     float distance;
     // Centre and reach in pixels of a picture that faces the camera and may be drawn smaller.
     float x, y, radius_x, radius_y;
+    // How much longer a stretched picture is.
+    float tail;
     uint16_t image;
     bool shrinks;
+    float closer;
   };
   static constexpr uint16_t first_group = most_particles;
   // The widest render frame, rounded up.
@@ -397,7 +400,7 @@ private:
     paint.middle = level(particle.color.g, 63);
     paint.low = level(red == RedEnd::High ? particle.color.b : particle.color.r, 31);
     paint.hide = uint8_t(255 - particle.glow);
-    const float scale = depth_numerator * near_plane, depth = scale / distance;
+    const float scale = depth_numerator * near_plane * particle.closer, depth = scale / distance;
     paint.depth = uint16_t(std::clamp(depth, 1.0f, depth_numerator));
     // The fade ends at a surface one radius behind the centre.
     uint32_t gap = uint32_t(std::clamp(float(paint.depth) - scale / (distance + particle.radius), 1.0f, depth_numerator));
@@ -431,7 +434,7 @@ private:
         const auto &group = groups_[i];
         if(!group.shrinks) continue;
         const float scale = std::min(largest / group.radius_y, 1.0f);
-        sum += covered(group.x, group.y, group.radius_x * scale, group.radius_y * scale, picture);
+        sum += covered(group.x, group.y, group.radius_x * scale, group.radius_y * scale, picture) + 2 * group.radius_x * group.tail * scale * scale;
       }
       return sum;
     };
@@ -462,7 +465,7 @@ private:
   static Vec3D along(Vec3D from, Vec3D a, float by_a, Vec3D b, float by_b) noexcept {
     return {from.x + a.x * by_a + b.x * by_b, from.y + a.y * by_a + b.y * by_b, from.z + a.z * by_a + b.z * by_b};
   }
-  static FacePaint face_paint(const Texture3DView &texture, Color3D color, uint8_t glow, float opacity, RedEnd red) noexcept {
+  static FacePaint face_paint(const Texture3DView &texture, Color3D color, uint8_t glow, float opacity, float closer, RedEnd red) noexcept {
     const auto level = [](uint8_t value, uint32_t top) { return uint8_t((value * top + 127) / 255); };
     FacePaint paint{};
     paint.picture = texture;
@@ -475,6 +478,7 @@ private:
     paint.low = level(paint.swapped ? color.b : color.r, 31);
     paint.opacity = uint8_t(opacity + .5f);
     paint.hide = uint8_t(255 - glow);
+    paint.closer = closer;
     return paint;
   }
   // Two directions of length 1 that a picture's width and height follow. False when it shows no side.
@@ -528,7 +532,7 @@ private:
       if(seen > half_length) half_height += half_length;
       center = along(center, image.axis, -.5f, {}, 0);
     }
-    auto paint = face_paint(image.picture, image.color, image.glow, opacity, red);
+    auto paint = face_paint(image.picture, image.color, image.glow, opacity, image.closer, red);
     const int width = image.source_width ? image.source_width : image.picture.width, height = image.source_height ? image.source_height : image.picture.height;
     paint.min_u = image.source_x;
     paint.min_v = image.source_y;
@@ -542,17 +546,14 @@ private:
     const FaceCorner corners[3] = {{view.see(bottom_left), left, top + float(height)},
                                    {view.see(along(bottom_left, across, 2 * half_width, {}, 0)), left + float(width), top + float(height)},
                                    {view.see(along(bottom_left, upward, 2 * half_height, {}, 0)), left, top}};
-    return add_face(group, view, paint, corners, true);
-  }
-  float add_face(Group &group, const FaceView &view, const FacePaint &paint, const FaceCorner (&corners)[3], bool parallelogram) noexcept {
-    if(face_count_ == face_capacity_ || !build_face(faces_[face_count_], view, paint, corners, parallelogram)) return 0;
-    ++group.count;
+    if(face_count_ == face_capacity_ || !build_face(faces_[face_count_], view, paint, corners, true)) return 0;
+    group.count = 1;
     return shown_area(faces_[face_count_++], view);
   }
   // Back faces first: in a closed shape they are behind the front ones.
   float add_mesh(Group &group, const ParticleMesh3DValue &mesh, const FaceView &view, RedEnd red, float opacity) noexcept {
     static constexpr uint16_t white = 0xffff;
-    auto paint = face_paint(mesh.picture.pixels ? mesh.picture : Texture3DView{&white, 1, 1, nullptr}, mesh.color, mesh.glow, opacity, red);
+    auto paint = face_paint(mesh.picture.pixels ? mesh.picture : Texture3DView{&white, 1, 1, nullptr}, mesh.color, mesh.glow, opacity, mesh.closer, red);
     paint.wrap = true;
     group.first = uint32_t(face_count_);
     group.count = 0;
@@ -565,15 +566,26 @@ private:
                                   m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]}),
                         (vertex.u + mesh.scroll_u) * width, (vertex.v + mesh.scroll_v) * height};
     };
+    const size_t triangles = mesh.index_count / 3;
+    if(triangles > face_capacity_ - face_count_) return 0;
     float pixels = 0;
-    for(const bool front : {false, true})
-      for(size_t i = 0; i + 2 < mesh.index_count; i += 3) {
-        const FaceCorner corners[3] = {corner(mesh.indices[i]), corner(mesh.indices[i + 1]), corner(mesh.indices[i + 2])};
-        const Vec3D out = vec3d_cross(vec3d_subtract(corners[1].at, corners[0].at), vec3d_subtract(corners[2].at, corners[0].at));
-        // Camera space is mirrored: its third axis points away from the eye.
-        if((out.x * corners[0].at.x + out.y * corners[0].at.y + out.z * corners[0].at.z > 0) != front) continue;
-        pixels += add_face(group, view, paint, corners, false);
-      }
+    // Front faces collect at the end of the mesh's room and then move up behind the others.
+    const size_t room_end = face_count_ + triangles;
+    size_t front = room_end;
+    for(size_t i = 0; i < triangles; ++i) {
+      const uint32_t *index = mesh.indices + i * 3;
+      const FaceCorner corners[3] = {corner(index[0]), corner(index[1]), corner(index[2])};
+      const Vec3D out = vec3d_cross(vec3d_subtract(corners[1].at, corners[0].at), vec3d_subtract(corners[2].at, corners[0].at));
+      // Camera space is mirrored: its third axis points away from the eye.
+      const bool faces_eye = out.x * corners[0].at.x + out.y * corners[0].at.y + out.z * corners[0].at.z > 0;
+      auto &face = faces_[faces_eye ? front - 1 : face_count_];
+      if(!build_face(face, view, paint, corners, false)) continue;
+      pixels += shown_area(face, view);
+      faces_eye ? --front : ++face_count_;
+    }
+    if(front != face_count_) std::copy(faces_.get() + front, faces_.get() + room_end, faces_.get() + face_count_);
+    face_count_ += room_end - front;
+    group.count = uint32_t(face_count_ - group.first);
     return pixels;
   }
   // Pictures that lie still and meshes keep their size, because they would look wrong without it. They take
@@ -593,6 +605,7 @@ private:
       auto &group = groups_[group_count];
       group.distance = at.z;
       group.image = uint16_t(i);
+      group.closer = image.closer;
       group.shrinks = image.facing != ParticleFacing3D::Flat;
       if(group.shrinks) {
         const float reach = std::max(image.half_width, image.half_height);
@@ -601,6 +614,13 @@ private:
         group.y = view.middle_y - at.y / at.z * view.focal_y;
         group.radius_x = (image.facing == ParticleFacing3D::Upright ? image.half_width : reach) / at.z * view.focal_x;
         group.radius_y = reach / at.z * view.focal_y;
+        group.tail = 0;
+        if(image.facing == ParticleFacing3D::Stretch) {
+          const Vec3D end = view.see(along(image.position, image.axis, -1, {}, 0));
+          const float depth = std::max(end.z, view.near_plane), x = view.middle_x + end.x / depth * view.focal_x - group.x,
+                      y = view.middle_y - end.y / depth * view.focal_y - group.y;
+          group.tail = std::sqrt(x * x + y * y);
+        }
       } else {
         const float opacity = hazy(float(image.opacity), at.z);
         if(opacity < .5f) continue;
@@ -614,6 +634,7 @@ private:
       auto &group = groups_[group_count];
       group.distance = view.see({mesh.pose.m[3], mesh.pose.m[7], mesh.pose.m[11]}).z;
       group.shrinks = false;
+      group.closer = mesh.closer;
       const float opacity = hazy(float(mesh.opacity), group.distance);
       if(opacity < .5f) continue;
       fixed += add_mesh(group, mesh, view, red, opacity);
@@ -633,7 +654,7 @@ private:
         summary_.shrunk = uint16_t(summary_.shrunk + (scale < 1));
       }
       if(!group.count) continue;
-      order_[order_count_++] = {group.distance, uint16_t(first_group + i)};
+      order_[order_count_++] = {group.distance / group.closer, uint16_t(first_group + i)};
       ++summary_.groups;
     }
   }

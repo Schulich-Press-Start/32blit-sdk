@@ -1825,7 +1825,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 }
 bool Renderer3D::prepare_particles(const ParticleLimits3D& limits,Error3D& error) {
  error=Error3D::None;
- if(limits.particles>particle_detail::most_particles||limits.images>1024||limits.meshes>256||limits.mesh_triangles>4096) return fail(error,Error3D::InvalidConfig);
+ if(limits.particles>particle_detail::most_particles||limits.images>1024||limits.meshes>1024||limits.mesh_triangles>4096) return fail(error,Error3D::InvalidConfig);
  if(!impl_->particles) {
   impl_->particles.reset(new(std::nothrow) Impl::Particles);
   if(!impl_->particles) return fail(error,Error3D::OutOfMemory);
@@ -1865,7 +1865,7 @@ bool Renderer3D::set_particles(const ParticleList3D& list,Error3D& error) {
   return fail(error,Error3D::CapacityExceeded);
  for(size_t i=0;i<list.particle_count;++i) {
   const auto& value=list.particles[i];
-  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||value.shape>ParticleShape3D::Spark)
+  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||!(value.closer>=1&&value.closer<=1000)||value.shape>ParticleShape3D::Spark)
    return fail(error,Error3D::InvalidTransform);
  }
  const auto side=[](unsigned size) { return size&&size<=2048&&!(size&(size-1)); };
@@ -1873,7 +1873,7 @@ bool Renderer3D::set_particles(const ParticleList3D& list,Error3D& error) {
  for(size_t i=0;i<list.image_count;++i) {
   const auto& value=list.images[i];const auto& picture=value.picture;
   if(!bounded(value.position)||!bounded(value.axis)||!bounded(value.right)||!(value.half_width>=0&&value.half_width<=1000000)||
-     !(value.half_height>=0&&value.half_height<=1000000)||!std::isfinite(value.turn)||!scrolls(value.scroll_u,value.scroll_v)||
+     !(value.half_height>=0&&value.half_height<=1000000)||!(value.closer>=1&&value.closer<=1000)||!std::isfinite(value.turn)||!scrolls(value.scroll_u,value.scroll_v)||
      value.facing>ParticleFacing3D::Stretch) return fail(error,Error3D::InvalidTransform);
   if(!picture.pixels||!side(picture.width)||!side(picture.height)||value.source_x+(value.source_width?value.source_width:picture.width)>picture.width||
      value.source_y+(value.source_height?value.source_height:picture.height)>picture.height||
@@ -1882,7 +1882,7 @@ bool Renderer3D::set_particles(const ParticleList3D& list,Error3D& error) {
  size_t triangles=0;
  for(size_t i=0;i<list.mesh_count;++i) {
   const auto& value=list.meshes[i];const auto& picture=value.picture;
-  if(!affine3d_finite(value.pose)||!scrolls(value.scroll_u,value.scroll_v)) return fail(error,Error3D::InvalidTransform);
+  if(!affine3d_finite(value.pose)||!(value.closer>=1&&value.closer<=1000)||!scrolls(value.scroll_u,value.scroll_v)) return fail(error,Error3D::InvalidTransform);
   if(!value.vertices||!value.indices||!value.index_count||value.index_count%3) return fail(error,Error3D::InvalidMesh);
   if(picture.pixels&&(!side(picture.width)||!side(picture.height))) return fail(error,Error3D::InvalidTexture);
   triangles+=value.index_count/3;

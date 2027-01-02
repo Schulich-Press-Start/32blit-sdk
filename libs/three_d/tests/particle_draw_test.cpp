@@ -105,7 +105,7 @@ void the_fast_picture_loop_equals_the_plain_one() {
     for(auto &value : alpha) value = uint8_t(random() % 3 ? random() : 0);
     const int count = int(1 + random() % width), first = int(random() % unsigned(width - count + 1));
     Row row = random_row(random, width);
-    spans::Surface surface{};
+    FaceSurface surface{};
     const float q = pick(.1f, 3);
     surface.q_dx = i % 4 ? pick(-.5f, .5f) * q / width : 0;
     surface.u_dx = pick(-2, 2) * q;
@@ -129,11 +129,11 @@ void the_fast_picture_loop_equals_the_plain_one() {
     for(auto &depth : row.depth) depth = uint16_t(depth & 0x7ffe);
     auto fast = row.pixels, plain = row.pixels;
     auto depth = row.depth;
-    spans::Span span{q, u, v, pick(0, 2000), first, count, depth.data() + first, fast.data() + first, width - first};
-    if(!spans::regular_span(surface, span)) continue;
-    spans::draw<true, false, true>(surface, span);
+    FaceSpan span{q, u, v, pick(0, 2000), count, depth.data() + first, fast.data() + first, width - first};
+    if(span.q + float(count) * surface.q_dx <= .01f) continue;
+    draw_span(surface, span);
     span.frame = plain.data() + first;
-    spans::draw_scalar<true, false, true>(surface, span);
+    draw_span_scalar(surface, span);
     CHECK(fast == plain);
     CHECK(depth == row.depth);
     drawn += fast != row.pixels;
