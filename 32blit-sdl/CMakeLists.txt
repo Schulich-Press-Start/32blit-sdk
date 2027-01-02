@@ -79,6 +79,13 @@ if(NOT EMSCRIPTEN AND NOT ANDROID)
 		add_executable(blit_shoulder_buttons_tests tests/shoulder_buttons_test.cpp)
 		target_link_libraries(blit_shoulder_buttons_tests PRIVATE BlitHalSDL GTest::gtest_main)
 		add_test(NAME Simulator.ShoulderButtons COMMAND blit_shoulder_buttons_tests)
+
+		# A release copy of the SDK may come without the examples.
+		if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../examples/cold-circuit/first_person_controls.hpp")
+			add_executable(blit_first_person_controls_tests tests/first_person_controls_test.cpp)
+			target_link_libraries(blit_first_person_controls_tests PRIVATE BlitHalSDL GTest::gtest_main)
+			add_test(NAME Examples.FirstPersonControls COMMAND blit_first_person_controls_tests)
+		endif()
 	endif()
 endif()
 

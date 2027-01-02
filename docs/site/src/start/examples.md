@@ -45,7 +45,7 @@ To change an example, copy its folder first and set `32BLIT_DIR` to the SDK fold
 | Project | Controls |
 | --- | --- |
 | `amberwell-courtyard` | Arrows or WASD move, <kbd>C</kbd> and <kbd>V</kbd> turn the camera, <kbd>Z</kbd> strikes, <kbd>X</kbd> starts again, <kbd>Esc</kbd> changes the time and weather |
-| `cold-circuit` | Arrows or WASD walk and turn, the mouse or <kbd>C</kbd> and <kbd>V</kbd> look, hold <kbd>X</kbd> to step sideways, <kbd>Z</kbd> or a left click fires |
+| `cold-circuit` | WASD walks and sidesteps, the arrows or the mouse aim, <kbd>Space</kbd> or a left click fires, <kbd>B</kbd> changes the button layout |
 | `three-d-physics-workshop` | <kbd>Z</kbd> throws the ball up, <kbd>X</kbd> or <kbd>Esc</kbd> starts again |
 | `three-d-sprite-workshop` | <kbd>Z</kbd> changes the clip, <kbd>X</kbd> flips it, <kbd>V</kbd> changes how it faces the camera, <kbd>Esc</kbd> resets |
 
