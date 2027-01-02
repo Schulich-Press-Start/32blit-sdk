@@ -212,7 +212,7 @@ namespace editor {
       SkyChoices sky_choices;
       ComponentDraft<sdk::Sprite3D> sprite;
       ComponentDraft<sdk::Ui3D> ui;
-      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sky=false,has_sprite=false,has_ui=false;
+      bool has_transform=false,has_mesh=false,has_camera=false,has_light=false,has_motion=false,has_ragdoll=false,has_sky=false,has_sprite=false,has_ui=false,flat_scene=false;
       std::shared_ptr<const sdk::SpriteAsset3D> sprite_asset;
       std::string sprite_asset_path,sprite_error;
       bool sprite_attempted=false;
@@ -392,6 +392,14 @@ namespace editor {
       changed|=color_swatch("Reflection tint","##reflection tint",value.reflection_r,value.reflection_g,value.reflection_b,
         set_here("reflection_r")||set_here("reflection_g")||set_here("reflection_b"));
       return changed;
+    }
+    // Whether the scene is seen through a flat camera, for which some settings have no meaning.
+    bool flat_scene(const sdk::SceneDocument &doc,const nlohmann::json &registry) {
+      for(uint32_t i=0;i<doc.objects().size();++i) {
+        sdk::Camera3D camera;
+        if(!doc.objects()[i].prefab && effective(doc,i,registry,camera) && camera.active) return camera.projection==sdk::Projection3D::Flat;
+      }
+      return false;
     }
   }
 
@@ -1574,6 +1582,7 @@ namespace editor {
         refresh(inspector.transform,inspector.has_transform);refresh(inspector.mesh,inspector.has_mesh);
         refresh(inspector.camera,inspector.has_camera);refresh(inspector.light,inspector.has_light);
         refresh(inspector.motion,inspector.has_motion);refresh(inspector.ragdoll,inspector.has_ragdoll);refresh(inspector.sky,inspector.has_sky);refresh(inspector.sprite,inspector.has_sprite);refresh(inspector.ui,inspector.has_ui);
+        inspector.flat_scene=inspector.has_mesh && flat_scene(scene_,registry_);
         inspector.revision=revision_;inspector.epoch=three_d_epoch_;
       } catch(const std::exception &error) {notice_=error.what();return false;}
     }
@@ -1630,6 +1639,10 @@ namespace editor {
         if(asset_combo("Texture override",context.texture_choices,value.texture,sizeof(value.texture),true,set_here("texture"),"Material texture",help("texture"))) draft.error.clear();
         if(tint_swatch(value,set_here)) draft.error.clear();
         if(reflection_controls(context.texture_choices,value,set_here)) draft.error.clear();
+        ImGui::BeginDisabled(inspector.flat_scene && !value.held_in_front);
+        if(ImGui::Checkbox("Held in front of camera",&value.held_in_front)) draft.error.clear();
+        ImGui::EndDisabled();
+        item_tooltip("%s",help("held_in_front"));
       } else if constexpr(std::is_same_v<T,sdk::Sprite3D>) {
         if(asset_combo("Sprite asset",context.sprite_choices,value.asset,sizeof(value.asset),false,set_here("asset"))) {inspector.sprite_asset.reset();inspector.sprite_attempted=false;draft.error.clear();}
         if(inspector.sprite_asset_path!=value.asset && !ImGui::IsAnyItemActive()) {inspector.sprite_asset_path=value.asset;inspector.sprite_asset.reset();inspector.sprite_attempted=false;}

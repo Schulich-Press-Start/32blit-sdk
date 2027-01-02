@@ -429,6 +429,22 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    static void holding_a_mesh_is_one_undo_step_and_an_instance_can_differ() {
+      EditorTestAccess test;
+      test.write_mesh();
+      write(test.root / "scenes/room.scene", "scene 1 Room\nprefab gun\n  Transform3D\n  MeshRenderer3D mesh=assets/stone-wall.mesh.json\n"
+        "entity camera\n  Transform3D z=6\n  Camera3D\nentity one : gun\n  Parent3D parent=@camera\nentity two : gun\n");
+      auto &view = test.open("scenes/room.scene");
+      const auto one = view.scene_.find_object("one", false);
+      CHECK(view.commit_three_d(one, "MeshRenderer3D", {{"held_in_front", "true"}}));
+      CHECK(value(view, "one", "MeshRenderer3D", "held_in_front") == "true" && value(view, "two", "MeshRenderer3D", "held_in_front").empty());
+      CHECK(view.refresh_three_d());
+      view.save_file(test.editor->project_, false);
+      CHECK(contains(read(test.root / "scenes/room.scene"), "held_in_front=true"));
+      view.history(false, false);
+      CHECK(value(view, "one", "MeshRenderer3D", "held_in_front").empty());
+    }
+
     // The registry of a game built against this SDK: every Sky3D field there is.
     void refresh_sky_metadata() {
       const auto path = root / "registry.json";
@@ -801,6 +817,7 @@ int main(int argc, char **argv) {
 #endif
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
+  Test::holding_a_mesh_is_one_undo_step_and_an_instance_can_differ();
   Test::a_sky_preset_is_one_undo_step();
   Test::a_camera_added_from_a_flat_view_is_flat();
   Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();

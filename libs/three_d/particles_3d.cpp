@@ -362,11 +362,20 @@ void ParticlePainter3D::draw(const ParticlePicture3D &picture, const Camera3DVal
 }
 void ParticlePainter3D::draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const ParticleList3D &list) noexcept {
   using namespace particle_detail;
-  if(!impl_ || list.empty() || !picture.pixels || !picture.depth) return;
+  if(!impl_ || !picture.pixels || !picture.depth) return;
   const auto fog = picture.fog.enabled ? effects::make_fog(picture.fog, camera.near_plane, effects::RedBits::Low) : effects::Fog{};
   if(!impl_->painter.prepare(list, camera, {picture.width, picture.height, picture.shown_width, picture.shown_height},
                              RedEnd::Low, impl_->pixels, picture.fog.enabled ? &fog : nullptr)) return;
-  impl_->painter.draw_all({picture.pixels, picture.stride, picture.depth, picture.depth_stride, 0, picture.height, picture.depth_offset});
+  impl_->painter.draw_all({picture.pixels, picture.stride, picture.depth, picture.depth_stride, 0, picture.height, picture.depth_offset},
+                          0, impl_->painter.first_held());
+}
+void ParticlePainter3D::draw_held(const ParticlePicture3D &picture) noexcept {
+  if(!impl_ || !picture.pixels) return;
+  // Without anything that could hide them, every row reads the same empty one.
+  static constexpr uint16_t open[1024] = {};
+  const auto *depth = picture.held_depth ? picture.held_depth : open;
+  impl_->painter.draw_all({picture.pixels, picture.stride, depth, picture.held_depth ? picture.held_stride : 0, 0, picture.height, 0},
+                          impl_->painter.first_held(), impl_->painter.size());
 }
 BLIT3D_VARIANT_END
 }

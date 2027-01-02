@@ -282,6 +282,10 @@ struct MeshRenderOptions3D {
   /// vertex normals, so smooth normals give smooth metal. Lights, shadows and vertex colours still
   /// darken it. Costs nothing while the picture is empty.
   Reflection3DValue reflection{};
+  /// @brief For what the player holds in front of a perspective camera: the world never covers the instance,
+  /// even where a wall is nearer. It keeps its place, so light, fog, its ground shadow and the near plane treat
+  /// it as before, and held instances hide each other as usual. A Flat camera ignores it.
+  bool held_in_front=false;
 };
 /// @brief Ambient level a renderer starts with, and the default of set_ambient().
 constexpr float default_ambient3d=.65f;
@@ -327,6 +331,8 @@ struct Billboard3DValue {
   TextureFilter3D filter=TextureFilter3D::Nearest;
   /// @brief Fraction of the original frame removed from the bottom; top, scale and pivot stay fixed.
   float clip_bottom=0;
+  /// @brief As MeshRenderOptions3D::held_in_front: only held instances can hide it.
+  bool held_in_front=false;
 };
 /// @brief What one particle looks like.
 enum class ParticleShape3D : uint8_t {
@@ -356,8 +362,10 @@ struct Particle3DValue {
   /// @brief Any number; its low three bits pick one of eight versions of Puff.
   uint8_t variant=0;
   /// @brief Compare its depth as if it were this many times closer to the camera, so that scenery does not
-  /// hide it. For effects on something the player holds.
+  /// hide it.
   float closer=1;
+  /// @brief As MeshRenderOptions3D::held_in_front: only held instances can hide it.
+  bool held_in_front=false;
 };
 /// @brief What the renderer reserves for particles.
 struct ParticleLimits3D {
@@ -768,9 +776,15 @@ public:
   /// @brief Depth of the last render, row stride render_width(). Each value is
   /// 32766 * near_plane / view depth (larger is nearer, linear in screen space); 0 means no
   /// surface (background). Meshes and cutout billboards write depth; alpha billboards and
-  /// ground shadows leave it unchanged. All zero before the first render; unspecified after a failed one.
+  /// ground shadows leave it unchanged. The highest bit is set where something with held_in_front shows; the
+  /// rest is then its own depth, or 0 where only something see-through is held.
+  /// All zero before the first render; unspecified after a failed one.
   /// @return Null while capture is disabled.
   const uint16_t* depth_capture() const noexcept;
+  /// @brief The rows of the last render that something with held_in_front can show in.
+  /// @param first Receives the first row.
+  /// @param end Receives the row after the last one; equal to `first` when nothing was held.
+  void held_rows(int& first, int& end) const noexcept;
   /// @brief Opt-in reuse of unchanged horizontal bands, for fixed cameras, menus, dialogue and paused
   /// scenes. The image and the captured depth are identical with it on or off. Enabling allocates
   /// render_width()*render_height() uint16_t values outside Config3D::resource_budget_bytes; render()

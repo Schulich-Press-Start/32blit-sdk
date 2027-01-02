@@ -125,6 +125,8 @@ namespace editor {
       {"MeshRenderer3D", "reflection_r", "Red tint of the reflection, from 0 to 255. 255 changes nothing."},
       {"MeshRenderer3D", "reflection_g", "Green tint of the reflection, from 0 to 255. 255 changes nothing."},
       {"MeshRenderer3D", "reflection_b", "Blue tint of the reflection, from 0 to 255. 255 changes nothing."},
+      {"MeshRenderer3D", "held_in_front", "For a gun or hands in first person: walls never cover it or its children. "
+                                          "You see it when the game runs. A Flat camera ignores it."},
       {"Camera3D", "fov", "How wide the view is, in degrees from top to bottom. 60 is usual. With a Flat camera it only sets how much of the sky shows."},
       {"Camera3D", "near_plane", "Anything closer than this many metres is not drawn."},
       {"Camera3D", "far_plane", "Anything further than this many metres is not drawn."},

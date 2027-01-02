@@ -25,6 +25,8 @@ BLIT3D_VARIANT_BEGIN
     Weather3DValue weather{};
     /// @brief The fog the picture was drawn with. Particles that are not in the picture yet fade into it.
     Fog3DValue fog{};
+    /// @brief The rows of the picture, guard band included, where something held in front of the camera can show.
+    int held_first = 0, held_end = 0;
   };
 
   /// @brief Whether a picture of this sky can have a lens flare at all.

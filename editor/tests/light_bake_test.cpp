@@ -37,10 +37,11 @@ namespace {
       "entity water\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\n  UvScroll3D\n"
       "entity ball\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\n  RigidBody3D\n"
       "entity paused\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json\n  Motion3D enabled=false\n"
+      "entity gun\n  Transform3D\n  MeshRenderer3D mesh=a.mesh.json held_in_front=true\n"
       "entity empty\n  Transform3D\n  MeshRenderer3D\n");
     const auto plan = editor::plan_light_bake(scene);
     CHECK(offered(plan.meshes, "floor") && offered(plan.meshes, "wall") && offered(plan.meshes, "lit_sign") && offered(plan.meshes, "paused"));
-    CHECK(refused(plan.meshes, "sign", "Unlit") && refused(plan.meshes, "water", "scrolls") && refused(plan.meshes, "ball", "RigidBody3D"));
+    CHECK(refused(plan.meshes, "sign", "Unlit") && refused(plan.meshes, "water", "scrolls") && refused(plan.meshes, "ball", "RigidBody3D") && refused(plan.meshes, "gun", "held"));
     CHECK(!item(plan.meshes, "empty"));
   }
 

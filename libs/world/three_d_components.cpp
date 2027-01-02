@@ -30,7 +30,7 @@ namespace sdk {
   SDK_COMPONENT(Parent3D, parent);
   SDK_COMPONENT(MeshRenderer3D, mesh, material, visible, cast_shadows, lighting, texture_mapping, double_sided, filter,
                 r, g, b, textured, texture, vertex_colors,
-                reflection, reflection_picture, reflection_strength, reflection_r, reflection_g, reflection_b);
+                reflection, reflection_picture, reflection_strength, reflection_r, reflection_g, reflection_b, held_in_front);
   SDK_COMPONENT(Camera3D, fov, near_plane, far_plane, active, projection, view_height, pixel_snap);
   SDK_COMPONENT(Light3D, kind, r, g, b, intensity, range, enabled, cast_shadows, shadow_plane_y, shadow_opacity, ambient,
                 angle, softness);

@@ -409,6 +409,7 @@ class Loader:
         _require(lighting != UNLIT, f'{key}: is already Unlit')
         for name, reason in _DYNAMIC_MESH.items():
             _require(scene.component(entity, name) is None, f'{key}: cannot bake a mesh with {name}; {reason}')
+        _require(not _flag(renderer, 'held_in_front', False), f'{key}: only static geometry can be baked, and it is held in front of the camera')
         moving = scene.mover(entity)
         _require(moving is None, f'{key}: only static geometry can be baked, and {moving}')
 

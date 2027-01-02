@@ -76,6 +76,11 @@ namespace sdk {
     float reflection_strength = 1;
     /// @brief Tint multiplied with what the surface mirrors, 0 to 255 per channel.
     uint32_t reflection_r = 255, reflection_g = 255, reflection_b = 255;
+    /// @brief For a gun, sword or torch the player carries in a first-person game: walls and everything else in
+    /// the world never cover the mesh, and it stays where it is. Everything below the entity in the Parent3D
+    /// hierarchy is held as well: meshes, sprites, UI panels, decals and effects, but not light beams. Held
+    /// things hide each other as usual. A Flat camera ignores it.
+    bool held_in_front = false;
   };
   /** @var MeshRenderer3D::g
       @brief Green tint, 0 to 255. */

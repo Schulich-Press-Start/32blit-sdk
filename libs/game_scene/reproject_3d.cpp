@@ -256,6 +256,61 @@ Map make_map(const View &a, int sw, int sh, const View &b, int dw, int dh) {
           b.near_plane / a.near_plane};
 }
 
+namespace {
+  constexpr uint16_t held_bit = 0x8000;
+  // No surface of the world is nearer, as a depth or as a key.
+  constexpr uint16_t nearest = 0x7fff;
+}
+
+void split_held(const uint16_t *color, uint16_t *depth, int width, int first, int end, uint16_t *held_color, uint16_t *held_depth) {
+  const size_t from = size_t(first) * size_t(width), to = size_t(end) * size_t(width);
+  std::copy(color + from, color + to, held_color + from);
+  for(size_t i = from; i < to; ++i) {
+    const uint16_t value = depth[i];
+    held_depth[i] = value & held_bit ? value : uint16_t(0);
+    depth[i] = value & held_bit ? nearest : value;
+  }
+}
+
+void fill_behind_held(uint16_t *color, uint16_t *depth, int width, int first, int end) {
+  for(int y = first; y < end; ++y) {
+    uint16_t *c = color + size_t(y) * size_t(width), *d = depth + size_t(y) * size_t(width);
+    for(int x = 0; x < width;) {
+      if(d[x] != nearest) { ++x; continue; }
+      const int left = x;
+      while(x < width && d[x] == nearest) ++x;
+      // The gap is [left, x), and the world goes on up to `right`.
+      int right = x;
+      while(right < width && d[right] != nearest) ++right;
+      if(!left && right == x) {
+        // Nothing of the world is in this row.
+        if(y) {
+          std::copy(c - width, c, c);
+          std::copy(d - width, d, d);
+        }
+        continue;
+      }
+      for(int i = left; i < x; ++i) {
+        const int past_left = i - left, past_right = x - 1 - i;
+        const bool mirror_left = left && (right == x || past_left <= past_right);
+        const int from = mirror_left ? std::max(left - 1 - past_left, 0) : std::min(x + past_right, right - 1);
+        c[i] = c[from];
+        d[i] = d[from];
+      }
+    }
+  }
+}
+
+void paste_held(const uint16_t *held_color, const uint16_t *held_depth, int width, int first, int end, int x, int y, Target &target) {
+  for(int row = std::max(first - y, 0); row < std::min(end - y, target.height); ++row) {
+    const size_t from = size_t(row + y) * size_t(width) + size_t(x), to = size_t(row) * size_t(target.width);
+    for(size_t i = 0; i < size_t(target.width); ++i) if(held_depth[from + i]) {
+      target.color[to + i] = held_color[from + i];
+      target.key[to + i] = nearest;
+    }
+  }
+}
+
 void clear_keys(Target &t) {
   std::memset(t.key, 0, size_t(t.width) * size_t(t.height) * sizeof(uint16_t));
 }

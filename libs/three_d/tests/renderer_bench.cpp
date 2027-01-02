@@ -145,6 +145,9 @@ struct Arguments {
     // Slides the first placed instance sideways before every timed frame, under a fixed camera:
     // only the bands that instance touches change. Use --meshes N so it is not the whole level.
     bool moving_object = false;
+    // How many of the first placed instances are held in front of the camera (held_in_front): the price of keeping
+    // the world off them. They move to the front of the draw order.
+    unsigned held = 0;
     // The performance guide tells authors "the renderer skips triangles outside the view, but
     // every visible mesh still costs scene work and setup each frame". The second half is what
     // --draw measures; the first half has never been measured, and it decides whether an
@@ -275,7 +278,7 @@ struct Arguments {
                          "[--single-sided] [--pixel-art] [--affine] [--flat-camera 1..1000] [--sun] [--shadows] "
                          "[--texture-size 8..256 power of two] [--meshes 1..cubes] "
                          "[--capacity live..4096] [--render-list] [--draw 1..instances] "
-                         "[--animate-texture] [--depth-capture] [--weather rain|snow] [--band-reuse] [--sky 0|1|2] [--fog START,END] [--moving-object] [--shift-z -2000..2000] "
+                         "[--animate-texture] [--depth-capture] [--weather rain|snow] [--band-reuse] [--held 1..instances] [--sky 0|1|2] [--fog START,END] [--moving-object] [--shift-z -2000..2000] "
                          "[--shift-from 0..instances] [--occluder 4..8] "
                          "[--billboards 1..512] [--billboard-mode fixed|axial|camera] "
                          "[--billboard-blend cutout|alpha] [--billboard-lit] "
@@ -389,6 +392,10 @@ Arguments arguments(int argc, char** argv) {
             result.fog_start = number(range.substr(0, comma).c_str());
             result.fog_end = number(range.substr(comma + 1).c_str());
             if (result.fog_end <= result.fog_start) usage();
+        } else if (!std::strcmp(argv[i], "--held")) {
+            if (++i == argc) usage();
+            result.held = number(argv[i]);
+            if (!result.held) usage();
         } else if (!std::strcmp(argv[i], "--moving-object")) {
             result.moving_object = true;
         } else if (!std::strcmp(argv[i], "--shift-z")) {
@@ -1438,6 +1445,11 @@ int main(int argc, char** argv) {
         fail("--draw cannot exceed the instances this run places (raise --meshes to cull a "
              "procedural level in parts)");
     const size_t drawn_instances = args.draw ? size_t(args.draw) : placed_instances.size();
+    if (args.held > placed_instances.size()) fail("--held cannot exceed the instances this run places");
+    for (unsigned i = 0; i < args.held; ++i) {
+        placed_options[i].held_in_front = true;
+        require(renderer->set_render_options(placed_instances[i], placed_options[i], error), error);
+    }
     // Bytes pushed through update_texture per frame, reported so a cost can be attributed
     // to the copy rather than guessed at.
     size_t upload_bytes = 0;
@@ -1708,6 +1720,7 @@ int main(int argc, char** argv) {
                 BLIT3D_BENCH_COMPILER_ID, BLIT3D_BENCH_COMPILER_VERSION, BLIT3D_BENCH_BUILD_CONFIG,
                 BLIT3D_BENCH_FP_CONTRACT, process_cpu_clock);
     if (args.flat_camera) std::printf(" flat_camera=%u", args.flat_camera);
+    if (args.held) std::printf(" held=%u", args.held);
     if (procedural_fixture)
         std::printf(" texture=%u", args.texture_size);
     if (args.sky || args.fog_end)

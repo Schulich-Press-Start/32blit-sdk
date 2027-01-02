@@ -21,6 +21,7 @@
 #include "detail/spot_light.hpp"
 #include "BlitTextureLevels.hpp"
 #include "detail/fog.hpp"
+#include "detail/held_depth.hpp"
 #include "detail/lens_flare.hpp"
 #include "detail/particle_draw.hpp"
 #include "detail/reflection_picture.hpp"
@@ -119,14 +120,14 @@ bool same(sdk::Color3D a,sdk::Color3D b) { return a.r==b.r&&a.g==b.g&&a.b==b.b; 
 bool same(sdk::Texture3D a,sdk::Texture3D b) { return a.value.owner==b.value.owner&&a.value.generation==b.value.generation&&a.value.slot==b.value.slot; }
 bool same(const sdk::Reflection3DValue& a,const sdk::Reflection3DValue& b) { return same(a.picture,b.picture)&&a.strength==b.strength&&same(a.tint,b.tint); }
 bool same(const sdk::MeshRenderOptions3D& a,const sdk::MeshRenderOptions3D& b) {
- return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors&&a.mipmaps==b.mipmaps&&
+ return a.lighting==b.lighting&&a.texture_mapping==b.texture_mapping&&a.double_sided==b.double_sided&&a.filter==b.filter&&a.vertex_colors==b.vertex_colors&&a.mipmaps==b.mipmaps&&a.held_in_front==b.held_in_front&&
   same(a.reflection,b.reflection);
 }
 bool same(const sdk::Billboard3DValue& a,const sdk::Billboard3DValue& b) {
  return a.mode==b.mode&&a.width==b.width&&a.height==b.height&&a.pivot_x==b.pivot_x&&a.pivot_y==b.pivot_y&&
   a.source_x==b.source_x&&a.source_y==b.source_y&&a.source_width==b.source_width&&a.source_height==b.source_height&&
   same(a.color,b.color)&&a.opacity==b.opacity&&a.alpha_cutoff==b.alpha_cutoff&&a.blend==b.blend&&a.lit==b.lit&&
-  a.visible==b.visible&&a.flip_x==b.flip_x&&a.filter==b.filter&&a.clip_bottom==b.clip_bottom;
+  a.visible==b.visible&&a.flip_x==b.flip_x&&a.filter==b.filter&&a.clip_bottom==b.clip_bottom&&a.held_in_front==b.held_in_front;
 }
 // Order-sensitive 64-bit mixing step: submission order decides equal-depth pixels and alpha blending.
 // Start from signature_seed, never from a revision: two small revisions would only be XORed together.
@@ -449,6 +450,7 @@ struct PreparedBillboard {
  double center_depth=0;
  uint8_t count=0;
  uint8_t opacity=255;
+ bool held=false;
 };
 bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
  const unsigned w=v.source_width?v.source_width:t.width,h=v.source_height?v.source_height:t.height;
@@ -459,7 +461,7 @@ bool valid_rect(const sdk::Billboard3DValue& v,const TextureResource& t) {
 bool prepare_billboard(BillboardResource& resource,TextureResource& texture,
                        const sdk::Camera3DValue& camera,pip3D::Renderer& renderer,const SpotSlots& spots,const flat_view* flat,PreparedBillboard& result) {
  result.count=0;result.resource=&resource;result.texture=&texture;
- const auto& value=resource.value;result.opacity=value.opacity;
+ const auto& value=resource.value;result.opacity=value.opacity;result.held=value.held_in_front&&!flat;
  if(!value.visible||!value.opacity||value.clip_bottom==1) return true;
  sdk::Vec3D corners[4];if(!sdk::billboard_corners3d(resource.affine,value,camera,corners)) return false;
  const float* m=renderer.getViewProjMatrix().m;
@@ -658,6 +660,7 @@ struct Renderer3D::Impl {
  // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
  // near_z is 0 for every instance whose bounding sphere reaches the camera. A flat camera stands outside of what
  // it shows, and there only floors and backdrops reach its near plane: those count from their middle instead.
+ // Held instances come before all others with a near_z below 0, which also rises with the distance.
  struct DrawOrder { float near_z,radius;uint16_t item; };
  std::unique_ptr<DrawOrder[]> draw_order;
  // Owners of the instances in `bands`, by the same index.
@@ -666,6 +669,8 @@ struct Renderer3D::Impl {
  // One reflection_detail::LayerPass per lane; only there once a reflection was created.
  static constexpr size_t kept_depth_size=reflection_detail::LayerPass::kept_size(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
  std::unique_ptr<uint16_t[]> kept_depth;
+ // One band per lane for held_detail::HeldPixels.
+ std::unique_ptr<uint16_t[]> held_depth;
  // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
  std::unique_ptr<Atmosphere> atmosphere;
  bool surrounded=false;
@@ -705,6 +710,26 @@ struct Renderer3D::Impl {
  spot_detail::Lights<pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT> spot_lights;
  uint8_t spot_slots[max_spot_lights3d]={};
  struct PointCache { Vec3D position{};Color3D color{};float range=0,intensity=0;bool set=false; } points[4];
+ // [first, end); empty at first.
+ struct Rows {
+  int first=0,end=0;
+  void add(int top,int bottom) noexcept {
+   top=std::max(top,0);bottom=std::min<int>(bottom,pip3D::SCREEN_HEIGHT);
+   if(top>=bottom) return;
+   first=first<end?std::min(first,top):top;end=std::max(end,bottom);
+  }
+  void add(const PreparedBillboard& billboard) noexcept {
+   double top=billboard.vertices[0].y,bottom=top;
+   for(unsigned i=1;i<billboard.count;++i) {top=std::min(top,billboard.vertices[i].y);bottom=std::max(bottom,billboard.vertices[i].y);}
+   add(int(top)-1,int(bottom)+2);
+  }
+  // The pixels of one band that lie in these rows.
+  bool in_band(int band,size_t& from,size_t& to) const noexcept {
+   const int top=std::max(first-band*pip3D::SCREEN_BAND_HEIGHT,0),bottom=std::min(end-band*pip3D::SCREEN_BAND_HEIGHT,int(pip3D::SCREEN_BAND_HEIGHT));
+   if(top>=bottom) return false;
+   from=size_t(top)*pip3D::SCREEN_WIDTH;to=size_t(bottom)*pip3D::SCREEN_WIDTH;return true;
+  }
+ };
  struct Frame {
   blit::Surface* destination=nullptr;
   size_t visible_count=0,caster_count=0,billboard_count=0,alpha_count=0;
@@ -713,6 +738,10 @@ struct Renderer3D::Impl {
   uint32_t reused_bands=0,saved_bands=0;
   // Something visible reaches into the fog.
   bool foggy=false;
+  // The first instances of draw_order are held, and the alpha billboards from first_held_alpha on.
+  size_t held_count=0,first_held_alpha=0;
+  // What writes depth, and what is blended over it.
+  Rows held{},held_blended{};
  } frame;
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
  struct Profile {
@@ -962,20 +991,33 @@ struct Renderer3D::Impl {
   target.clearPointLights();for(int i=0;i<4;++i) target.addPointLight({0,0,0},pip3D::Color::WHITE,1,0);
   target.clearPointLights();target.syncPointLightsForward();return true;
  }
- // Alpha billboards and particles, merged from the farthest to the nearest.
- void draw_blended(pip3D::Renderer& target,int band) const {
-  const size_t particle_count=particles?particles->painter.size():0;
-  size_t particle=0;
+ // Alpha billboards and particles, merged from the farthest to the nearest: those of the world, or the held ones.
+ void draw_blended(pip3D::Renderer& target,int band,bool held) const {
+  const size_t first_held=particles?particles->painter.first_held():0;
+  const size_t particle_count=held&&particles?particles->painter.size():first_held,alpha_count=held?frame.alpha_count:frame.first_held_alpha;
+  size_t particle=held?first_held:0;
   const particle_detail::Target rows{target.getFrameBuffer(),pip3D::SCREEN_WIDTH,reinterpret_cast<const uint16_t*>(target.getZBuffer().data()),
    pip3D::SCREEN_WIDTH,band*pip3D::SCREEN_BAND_HEIGHT,pip3D::SCREEN_BAND_HEIGHT};
-  for(size_t i=0;i<frame.alpha_count;++i) {
+  for(size_t i=held?frame.first_held_alpha:0;i<alpha_count;++i) {
    for(;particle<particle_count&&double(particles->painter.distance(particle))>=alpha_order[i]->center_depth;++particle)
     particles->painter.draw(particle,rows);
    draw_billboard(*alpha_order[i],target,band,camera.near_plane,flat());
   }
   for(;particle<particle_count;++particle) particles->painter.draw(particle,rows);
  }
- void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,ShadowCaster::BandMask& mask) {
+ // Held effects are hidden by held models alone, so the depth of the world goes. Nothing reads it afterwards.
+ void draw_held_effects(pip3D::Renderer& target,int band,const held_detail::HeldPixels& held,uint16_t* own,uint16_t* capture) const {
+  size_t from,to;
+  if(!frame.held_blended.in_band(band,from,to)) return;
+  auto* depth=target.getZBuffer().data();auto* pixels=target.getFrameBuffer();
+  if(held) held.isolate(from,to);
+  else std::fill(depth+from,depth+to,uint16_t(0));
+  // A captured picture must tell which pixels move with the camera, and these write no depth.
+  if(capture) std::copy(pixels+from,pixels+to,own+from);
+  draw_blended(target,band,true);
+  if(capture) for(size_t i=from;i<to;++i) if(pixels[i]!=own[i]&&!(capture[i]&held_detail::held_bit)) capture[i]=held_detail::held_bit;
+ }
+ void draw_band(pip3D::Renderer& target,const pip3D::BandCullItem* items,int band,ShadowCaster::BandMask& mask,uint16_t* own_depth) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    Profile::Scope band_profile(profile.active,profile.bands[band]);
 #endif
@@ -999,12 +1041,25 @@ struct Renderer3D::Impl {
 #endif
    target.beginBandOcclusion();
    const int band_top=band*pip3D::SCREEN_BAND_HEIGHT,band_bottom=band_top+pip3D::SCREEN_BAND_HEIGHT;
-   for(size_t i=0;i<frame.visible_count;++i) {
-    const auto& item=items[draw_order[i].item];
-    if(item.maxY<band_top||item.minY>=band_bottom) continue;
-    if(flat()) target.drawFlatInstance(band,item);
-    else target.drawBandInstances(band,&item,1);
+   const auto draw_instances=[&](size_t first,size_t end) {
+    for(size_t i=first;i<end;++i) {
+     const auto& item=items[draw_order[i].item];
+     if(item.maxY<band_top||item.minY>=band_bottom) continue;
+     if(flat()) target.drawFlatInstance(band,item);
+     else target.drawBandInstances(band,&item,1);
+    }
+   };
+   held_detail::HeldPixels held;
+   size_t held_from,held_to;
+   if(frame.held.in_band(band,held_from,held_to)) {
+    draw_instances(0,frame.held_count);
+    for(size_t i=0;i<frame.billboard_count;++i)
+     if(prepared_billboards[i].held&&prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
+      draw_billboard(prepared_billboards[i],target,band,camera.near_plane,nullptr);
+    held=held_detail::HeldPixels(target.getZBuffer().data(),own_depth,held_from,held_to);
+    target.raisedBandDepth(int(held_from/pip3D::SCREEN_WIDTH),int(held_to/pip3D::SCREEN_WIDTH));
    }
+   draw_instances(frame.held_count,frame.visible_count);
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
    mesh_profile.finish();
    Profile::Scope shadow_profile(profile.active,profile.shadow_bands[band]);
@@ -1035,23 +1090,26 @@ struct Renderer3D::Impl {
    Profile::Scope billboard_profile(profile.active,profile.billboard_bands[band]);
 #endif
    for(size_t i=0;i<frame.billboard_count;++i)
-    if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout)
+    if(prepared_billboards[i].resource->value.blend==BillboardBlend3D::Cutout&&!prepared_billboards[i].held)
      draw_billboard(prepared_billboards[i],target,band,camera.near_plane,flat());
    if(spot_lights.count) {
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
     Profile::Scope spot_profile(profile.active,profile.spot_bands[band]);
 #endif
+    held.uncover();
     // Everything that wrote depth is lit; see-through billboards come later and keep their own light.
     spot_detail::light_band(target.getFrameBuffer(),reinterpret_cast<const uint16_t*>(target.getZBuffer().data()),band_top,pip3D::SCREEN_BAND_HEIGHT,spot_lights);
    }
    if(surrounded) {
+    if(atmosphere->water_count) held.cover();
     if(painted) sdk::effects::draw_sky_picture(pixels,atmosphere->picture);
     for(unsigned i=0;i<atmosphere->water_count;++i) sdk::effects::draw_water(pixels,atmosphere->water[i],atmosphere->spans[i],atmosphere->ripples);
     if(sky&&!painted) sdk::effects::draw_sky(pixels,atmosphere->sky,atmosphere->clouds);
     else if(painted&&atmosphere->sky.clouds) sdk::effects::draw_clouds(pixels,atmosphere->sky,atmosphere->clouds);
-    if(frame.foggy) sdk::effects::draw_fog(pixels,atmosphere->fog);
+    if(frame.foggy) {held.uncover();sdk::effects::draw_fog(pixels,atmosphere->fog);}
    }
-   draw_blended(target,band);
+   held.cover();
+   draw_blended(target,band,false);
    if(surrounded&&atmosphere->value.weather.enabled) sdk::effects::draw_weather(pixels,atmosphere->weather);
    if(sky) atmosphere->sun_points[band]=sdk::effects::free_sun_points(
     pixels.depth+Atmosphere::guard_x,pixels.depth_stride,pixels.first_row-Atmosphere::guard_y,pixels.rows,atmosphere->sun);
@@ -1060,7 +1118,9 @@ struct Renderer3D::Impl {
    Profile::Scope flush_profile(profile.active,profile.flush_bands[band]);
 #endif
    // Bands share one ZBuffer per lane, and the next one overwrites it.
-   if(depth_capture) std::memcpy(depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount,target.getZBuffer().data(),pip3D::ZBuffer::kByteSize);
+   uint16_t* const capture=depth_capture?depth_capture.get()+size_t(band)*pip3D::ZBuffer::kPixelCount:nullptr;
+   if(capture) {std::memcpy(capture,target.getZBuffer().data(),pip3D::ZBuffer::kByteSize);held.capture(capture);}
+   draw_held_effects(target,band,held,own_depth,capture);
    target.endFrameBand(band);
    if(frame.saved_bands&band_bit) copy_band(band,true);
  }
@@ -1071,17 +1131,19 @@ struct Renderer3D::Impl {
   if(raster_active) counts=&raster_counts[first_band];
   raster_profile_detail::Scope raster_scope(counts);
 #endif
-  if(first_band==0) draw_band(target,items,0,mask);
+  // The worker starts at band 1, so the first band also names the lane.
+  uint16_t* const own_depth=held_depth.get()+size_t(first_band)*pip3D::ZBuffer::kPixelCount;
+  if(first_band==0) draw_band(target,items,0,mask,own_depth);
 #if BLIT3D_RENDER_THREADS == 2
   using Clock=std::chrono::steady_clock;
   for(int band=remaining_bands.take();band>0;band=remaining_bands.take()) {
    const auto begin=Clock::now();
-   draw_band(target,items,band,mask);
+   draw_band(target,items,band,mask,own_depth);
    remaining_bands.record(band,uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-begin).count()));
   }
 #else
   for(int band=1;band<pip3D::SCREEN_BAND_COUNT;++band)
-   draw_band(target,items,band,mask);
+   draw_band(target,items,band,mask,own_depth);
 #endif
   output=nullptr;return !output_error;
  }
@@ -1122,7 +1184,8 @@ struct Renderer3D::Impl {
   casters.reset(new(std::nothrow) InstanceResource*[config.max_instances]);
   round_shadows.reset(new(std::nothrow) RoundShadowResource[config.max_round_shadows]);
   visible_round_shadows.reset(new(std::nothrow) RoundShadowResource*[config.max_round_shadows]);
-  if(!meshes||!textures||!instances||!bands||!draw_order||!visible||!billboards||!prepared_billboards||!alpha_order||!casters||!round_shadows||!visible_round_shadows) return false;
+  held_depth.reset(new(std::nothrow) uint16_t[size_t(pip3D::ZBuffer::kPixelCount)*BLIT3D_RENDER_THREADS]);
+  if(!held_depth||!meshes||!textures||!instances||!bands||!draw_order||!visible||!billboards||!prepared_billboards||!alpha_order||!casters||!round_shadows||!visible_round_shadows) return false;
   if(!initialize_renderer(renderer)) return false;
 #if BLIT3D_RENDER_THREADS == 2
   worker_bands.reset(new(std::nothrow) pip3D::BandCullItem[config.max_instances]);
@@ -1892,6 +1955,8 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  if(impl_->surrounded) impl_->atmosphere->prepare(impl_->camera,flat,impl_->view_revision);
  const Fog3DValue* fog=impl_->surrounded&&impl_->atmosphere->value.fog.enabled?&impl_->atmosphere->value.fog:nullptr;
  bool foggy=fog&&impl_->atmosphere->water_count;
+ size_t held_count=0;
+ Impl::Rows held_rows,held_blended;
  const auto prepare_instance=[&](InstanceResource* resource) {
   auto* instance=&resource->instance;
   // Source culling cannot reject a caster whose ground projection is visible.
@@ -1912,6 +1977,11 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    }
    const float front=eye-radius;
    impl_->draw_order[count]={flat?(front>flat->near_plane?front:eye):std::max(front,0.0f),radius,uint16_t(count)};
+   if(resource->options.held_in_front&&!flat) {
+    auto& order=impl_->draw_order[count].near_z;
+    order=-1/(1+order);++held_count;
+    held_rows.add(impl_->bands[count].minY,impl_->bands[count].maxY+1);
+   }
    impl_->visible[count]=resource;
 #if BLIT3D_RENDER_THREADS == 2
    const auto& item=impl_->bands[count];
@@ -1956,6 +2026,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(!prepared.opacity) return true;
   }
   ++billboard_count;
+  if(prepared.held) (alpha?held_blended:held_rows).add(prepared);
   if(alpha) impl_->alpha_order[alpha_count++]=&prepared;
   return true;
  };
@@ -1967,6 +2038,7 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
    if(!prepare_sprite(impl_->billboards[billboards[i].value.slot].object.get())) return fail(error,Error3D::InvalidTransform);
  }
  std::sort(impl_->alpha_order.get(),impl_->alpha_order.get()+alpha_count,[](const PreparedBillboard* a,const PreparedBillboard* b) {
+  if(a->held!=b->held) return b->held;
   if(a->center_depth!=b->center_depth) return a->center_depth>b->center_depth;
   return a->resource->texture.value.slot<b->resource->texture.value.slot;
  });
@@ -1981,10 +2053,15 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   particles->painter.prepare(particles->list,impl_->camera,
    {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->room.pixels,
    fog?&impl_->atmosphere->fog:nullptr,flat?&flat_depths:nullptr);
+  held_blended.add(particles->painter.held_top(),particles->painter.held_bottom());
  }
+ size_t first_held_alpha=alpha_count;
+ while(first_held_alpha&&impl_->alpha_order[first_held_alpha-1]->held) --first_held_alpha;
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
  impl_->frame.foggy=foggy;
  impl_->frame.round_count=round_count;
+ impl_->frame.held_count=held_count;impl_->frame.first_held_alpha=first_held_alpha;
+ impl_->frame.held=held_rows;impl_->frame.held_blended=held_blended;
  impl_->prepare_spot_lights();
  impl_->plan_bands();
 #if defined(BLIT3D_CPU_PROFILE) && BLIT3D_CPU_PROFILE
@@ -2142,6 +2219,11 @@ bool Renderer3D::set_band_reuse(bool enabled,Error3D& error) {
  return impl_->band_pixels||fail(error,Error3D::OutOfMemory);
 }
 const uint16_t* Renderer3D::depth_capture() const noexcept { return impl_->depth_capture.get(); }
+void Renderer3D::held_rows(int& first,int& end) const noexcept {
+ auto rows=impl_->frame.held;const auto& blended=impl_->frame.held_blended;
+ rows.add(blended.first,blended.end);
+ first=rows.first;end=rows.end;
+}
 Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;result.reused_bands=impl_->last_reused_bands;
  if(impl_->particles) {

@@ -172,6 +172,11 @@ struct ParticlePicture3D {
   int shown_height = 0;
   /// @brief The fog the picture was drawn with; particles fade into it.
   Fog3DValue fog{};
+  /// @brief For draw_held(): depth of what is held in front of the camera and 0 elsewhere, without an offset.
+  /// Null when nothing else is held.
+  const uint16_t *held_depth = nullptr;
+  /// @brief Values from one row of held_depth to the next.
+  size_t held_stride = 0;
 };
 
 /// @brief Turn settings into a recipe, which you can change further before preparing it.
@@ -318,8 +323,11 @@ public:
   /// @brief Draw particles, see-through pictures and meshes in the same way.
   /// @param picture The picture and its depth.
   /// @param camera The camera of the whole picture.
-  /// @param list What to draw: values Renderer3D::set_particles() accepts.
+  /// @param list What to draw: values Renderer3D::set_particles() accepts. Those with held_in_front are left to draw_held().
   void draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const ParticleList3D &list) noexcept;
+  /// @brief Draw what the last draw() left out because the player holds it, over all that came after it.
+  /// @param picture The same picture, with held_depth.
+  void draw_held(const ParticlePicture3D &picture) noexcept;
 
 private:
   struct Impl;

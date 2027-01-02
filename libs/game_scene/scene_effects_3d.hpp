@@ -328,21 +328,24 @@ BLIT3D_VARIANT_BEGIN
       std::vector<ParticleMesh3DValue> &meshes;
       Vec3D eye;
     };
-    // Appends what is see-through and calls solid(piece, pose) for the rest. `pose_of(object)` gives the pose to
-    // draw an entity at; shown(object, pose, held) says whether its room is drawn. Never grows a reserved list.
-    template<class PoseOf, class Shown, class Solid>
-    void collect(Frame frame, PoseOf &&pose_of, Shown &&shown, Solid &&solid) const {
+    // Appends what is see-through and calls solid(piece, pose, in_front) for the rest. `pose_of(object)` gives the
+    // pose to draw an entity at; shown(object, pose, held) says whether its room is drawn, and carried(object)
+    // whether the player holds it, so that the world never hides the effect. Never grows a reserved list.
+    template<class PoseOf, class Shown, class Carried, class Solid>
+    void collect(Frame frame, PoseOf &&pose_of, Shown &&shown, Carried &&carried, Solid &&solid) const {
       for(const auto &play : plays_) {
         if(!play.id) continue;
         const Affine3D *drawn = play.held ? &play.pose : pose_of(play.object);
         if(!drawn || !shown(play.object, *drawn, play.held)) continue;
         const auto &source = sources[play.source];
         const Axes axes(*drawn);
+        const bool in_front = !play.held && carried(play.object);
         for(size_t i = 0; i < play.layers.size(); ++i) {
           const auto &layer = source.asset->file.layers[i];
           const auto &asset = source.asset->layers[i];
           const auto &state = play.layers[i];
-          const Look look{source, layer, asset, axes, frame, fade(play)};
+          // A beam reaches far into the world, where walls should hide it.
+          const Look look{source, layer, asset, axes, frame, fade(play), in_front && layer.kind != Vfx3DKind::Beam};
           if(layer.kind == Vfx3DKind::Particles) collect_particles(look, layer_pose(*drawn, axes, layer, source.value.size), state, solid);
           else if(layer.kind == Vfx3DKind::Show) collect_show(look, *drawn, play, state, solid);
           else if(layer.kind == Vfx3DKind::Beam) collect_beam(look, *drawn, play);
@@ -427,6 +430,7 @@ BLIT3D_VARIANT_BEGIN
       const Axes &axes;
       const Frame &frame;
       float fade;
+      bool in_front;
     };
     // A play that was stopped takes its pictures and lights away over this time.
     static constexpr uint32_t fade_ms = 200;
@@ -581,6 +585,7 @@ BLIT3D_VARIANT_BEGIN
       image.color = tinted(color, look.source.value);
       image.opacity = uint8_t(seen + .5f);
       image.glow = uint8_t(glow * 255 + .5f);
+      image.held_in_front = look.in_front;
       return &image;
     }
     // A turn of `degrees` about `axis`, made `size` times larger and placed at `at`, for a mesh on `base` axes.
@@ -609,7 +614,7 @@ BLIT3D_VARIANT_BEGIN
       if(!(size > 1e-4f)) return;
       const auto &primitives = look.asset.mesh->primitives;
       if(look.asset.solid) {
-        for(size_t i = 0; i < primitives.size(); ++i) solid(pieces[first_piece + i], pose);
+        for(size_t i = 0; i < primitives.size(); ++i) solid(pieces[first_piece + i], pose, look.in_front);
         return;
       }
       const float seen = opacity * look.source.value.opacity * look.fade;
@@ -632,6 +637,7 @@ BLIT3D_VARIANT_BEGIN
         mesh.glow = uint8_t(glow * 255 + .5f);
         mesh.scroll_u = scroll_u;
         mesh.scroll_v = scroll_v;
+        mesh.held_in_front = look.in_front;
       }
     }
     template<class Solid> void collect_particles(const Look &look, const Affine3D &pose, const LayerPlay &state, Solid &&solid) const {
@@ -645,6 +651,7 @@ BLIT3D_VARIANT_BEGIN
           look.frame.particles.push_back(value);
           look.frame.particles.back().opacity = uint8_t(seen + .5f);
           look.frame.particles.back().color = tinted(value.color, look.source.value);
+          look.frame.particles.back().held_in_front = look.in_front;
           continue;
         }
         const float glow = float(value.glow) * (1.0f / 255);
