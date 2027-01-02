@@ -46,7 +46,11 @@ If you pack several images into one atlas texture, leave padding around each ima
 
 ### Mipmaps
 
-Mipmaps are smaller copies of a texture. With them, a mesh samples the copy that fits its size on screen, so distant ground stops shimmering. They are off by default:
+Mipmaps are smaller copies of a texture. With them, a mesh samples the copy that fits its size on screen, so distant ground stops shimmering.
+
+Turn them on in the editor with **File > Project Rendering > Smooth distant textures (mipmaps)**. The 3D view shows the result at once. The game uses it the next time it starts, because the copies are made when the 3D part starts. You need no code for this.
+
+Code can choose too:
 
 ```cpp
 #include "scene_3d.hpp"
@@ -60,11 +64,13 @@ sdk::Scene3DConfig make_config() {
 
 [Budgets](3d-scenes.md#budgets) shows how to create the scene with your own settings.
 
+The project's setting, `mipmaps` in `blit-project.json`, wins over the code. To let your code decide, delete that line from the file. Without the line and without code, mipmaps are off.
+
 Turn them on when fine textures, such as gravel, grass or bricks, are seen far away or at a low angle while the camera moves. Leave them off when most surfaces are close: a texture that is enlarged on screen looks the same with and without them. They do not stop the uneven texel edges of `Nearest` up close; that is what the `PixelArt` filter is for.
 
 | Rule | Detail |
 | --- | --- |
-| Frame time | Choosing a copy costs time for every textured triangle. Measure your own scene with the setting on and off. |
+| Frame time | Choosing a copy costs time for every textured triangle. On a Miyoo Mini Plus at 1 GHz it cost 1 to 4% in three games. Measure your own scene with the setting on and off. |
 | Memory | One third more bytes per texture. The copies only use budget that is left over, and are dropped, largest first, when another resource needs the space. |
 | Cutouts | Keep their solid share at every size and stop at 8 texels, so fences and leaves do not thin out. |
 | `update_texture` | Rebuilds the copies on every call, without allocating. |
