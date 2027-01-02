@@ -2798,12 +2798,23 @@ Miyoo at 1 GHz, 320x240, whole frames in us with the first version, before the k
 Looking up cost more for two reasons: small tiles around the pole took a third more instructions, and the whole turn of the
 upper rows is on the screen, which is 4,300 more cache lines from memory in a frame. Storing the picture in blocks would not
 change that number, because as many texels are on the screen. Over the clear colour, the first version took 2.15 and 2.88 million
-instructions a frame looking ahead and up, and the current one takes 0.94 and 1.11 million. It turns a place into a byte offset with one
+instructions a frame looking ahead and up, and the current one takes 0.93 and 1.15 million. It turns a place into a byte offset with one
 shift and one mask for the column and the row each, steps from row to row with additions, checks the depth of a whole tile at
-once and keeps the corners for the tiles below. This version is not timed on the device yet.
+once and keeps the corners for the tiles below.
+
+The same device and sizes, in ms above a frame of the clear colour, first version to current kernel. Two lanes are the median of
+300 frames in two runs. The clear colour itself moves between 0.43 and 0.73 ms from run to run with two lanes; 0.43 is subtracted.
+
+| Sky | Up 20 | Up 80 |
+| --- | ---: | ---: |
+| Picture, 2 lanes | 1.63 to 0.79 | 2.66 to 1.35 |
+| Picture, smooth, 2 lanes | 2.63 to 2.33 | 4.27 to 3.23 |
+| Picture, clouds, 2 lanes | 2.56 to 1.72 | 3.32 to 1.92 |
+| Picture, 1 lane | 3.21 to 1.43 | 4.92 to 2.27 |
 
 Metal with the look `Sky` shows a small copy of the picture. While the picture turns, each frame repaints 8 of its 64 rows,
-so no single frame pays for all of it. A sudden turn of 3 degrees or more repaints everything at once.
+so no single frame pays for all of it: about 0.5 ms a frame instead of 2.8 ms in one. A sudden turn of 3 degrees or more repaints
+everything at once and still takes 2.8 ms.
 
 Cloud size, detail, shape and tints only change what the cloud pass reads, not how much. Softness below 1 adds a few
 instructions per group of eight pixels. Below 0.5 every row also gets a place of its own instead of sharing it with the

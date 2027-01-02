@@ -689,6 +689,20 @@ void start_storm(sdk::GameScene &game) {
 }
 ```
 
+### What a sky costs
+
+Extra time per frame on a Miyoo Mini Plus at 1 GHz, at 320x240 with two render threads and nothing but sky on the screen:
+
+| Sky | Looking slightly up | Looking almost straight up |
+| --- | ---: | ---: |
+| Computed, with clouds | about 1.0 ms | about 0.8 ms |
+| Computed, with cartoon clouds | about 1.5 ms | about 1.1 ms |
+| Picture | about 0.8 ms | about 1.4 ms |
+| Picture with `picture_smooth` | about 2.3 ms | about 3.2 ms |
+| Picture with `picture_clouds` | about 1.7 ms | about 1.9 ms |
+
+Parts of a picture that meshes cover cost almost nothing, so a level with walls pays less. [Shiny metal](3d-materials.md#shiny-metal) that mirrors the sky adds about 0.5 ms per frame while `picture_speed` turns a picture. A sudden jump of 3 degrees or more, for example from writing `picture_yaw`, takes about 2.8 ms once.
+
 ### When to use a sky mesh instead
 
 Use a mesh only when the sky has depth: mountains or clouds that should move against each other as the camera moves, or parts that are animated on their own. A mesh has to fit inside `far_plane`, stays where you placed it, costs triangles and disappears in fog. You can combine both: a picture for the sky, and a few meshes for what is nearer.
