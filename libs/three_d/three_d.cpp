@@ -395,6 +395,9 @@ struct TextureResource {
  // A picture for Reflection3DValue, in its own layout. `sky` is what it shows once it shows a sky.
  bool reflection=false,shows_sky=false;
  sdk::Sky3DValue sky{};
+ // While a painted sky turns, rows from here on still show `sky` and those above its turn in `next_turn`.
+ int next_row=0;
+ float next_turn=0;
  // A painted sky has this many rows, which can be more than `height`; 0 for every other texture.
  int sky_rows=0;
  // A cloud shape, next to the same image as an ordinary texture.
@@ -1420,15 +1423,27 @@ bool Renderer3D::update_reflection(Texture3D handle,const Sky3DValue& sky,Error3
  if(!impl_->valid(handle.value,impl_->textures.get(),impl_->config.max_textures)) return fail(error,Error3D::InvalidHandle);
  auto& texture=*impl_->textures[handle.value.slot].object;
  if(!texture.reflection) return fail(error,Error3D::InvalidHandle);
- if(texture.shows_sky&&reflection_detail::same_sky_picture(texture.sky,sky)) return true;
+ const bool turning=texture.shows_sky&&texture.next_row;
+ if(!turning&&texture.shows_sky&&reflection_detail::same_sky_picture(texture.sky,sky)) return true;
  if(sky.picture) {
   const auto* painted=impl_->sky_picture(sky.picture);
   if(!painted) return fail(error,Error3D::InvalidHandle);
   effects::SkyPicture picture;
-  Impl::point_at(*painted,picture);picture.turn=effects::turns(sky.picture_turn);
+  Impl::point_at(*painted,picture);
+  if(texture.shows_sky&&reflection_detail::same_painting(texture.sky,sky)&&
+     reflection_detail::turned_apart(turning?texture.next_turn:texture.sky.picture_turn,sky.picture_turn)<reflection_detail::jump) {
+   const int first=texture.next_row,end=first+reflection_detail::rows_at_once;
+   picture.turn=effects::turns(sky.picture_turn);
+   reflection_detail::fill_painted_sky(picture,texture.pixels.get(),first,end);
+   texture.next_turn=sky.picture_turn;texture.next_row=end<reflection_detail::picture_height?end:0;
+   if(!texture.next_row) texture.sky=sky;
+   texture.revision=impl_->next_revision();
+   return true;
+  }
+  picture.turn=effects::turns(sky.picture_turn);
   reflection_detail::fill_painted_sky(picture,texture.pixels.get());
  } else reflection_detail::fill_sky_picture(sky,texture.pixels.get());
- texture.sky=sky;texture.shows_sky=true;texture.revision=impl_->next_revision();
+ texture.sky=sky;texture.shows_sky=true;texture.next_row=0;texture.revision=impl_->next_revision();
  return true;
 }
 bool Renderer3D::update_texture(Texture3D handle,const Texture3DView& view,Error3D& error) {

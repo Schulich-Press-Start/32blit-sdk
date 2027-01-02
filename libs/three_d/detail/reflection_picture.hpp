@@ -96,8 +96,8 @@ inline void fill_sky_picture(const Sky3DValue &sky, uint16_t *pixels) noexcept {
   }
 }
 // A painted sky. A texel's column only depends on the picture's column and its row on the picture's row, so
-// this is quick enough to repeat while the sky turns.
-inline void fill_painted_sky(const effects::SkyPicture &sky, uint16_t *pixels) noexcept {
+// this is quick enough to repeat while the sky turns. Paints rows [first, end).
+inline void fill_painted_sky(const effects::SkyPicture &sky, uint16_t *pixels, int first = 0, int end = picture_height) noexcept {
   constexpr int samples = 4;
   const auto offset = [](int i) { return (float(i) + 0.5f) / float(samples) - 0.5f; };
   uint16_t columns[picture_width * samples];
@@ -105,7 +105,7 @@ inline void fill_painted_sky(const effects::SkyPicture &sky, uint16_t *pixels) n
     const Direction to = texel_direction(float(i / samples) + offset(i % samples), float(picture_height) * 0.5f);
     columns[i] = uint16_t((effects::turns(0.5f + effects::arc_turns(to.x, -to.z)) + sky.turn) >> (32 - sky.shift));
   }
-  for(int y = 0; y < picture_height; ++y) {
+  for(int y = first; y < end; ++y) {
     const uint16_t *lines[samples];
     for(int i = 0; i < samples; ++i) {
       const float up = texel_direction(0, float(y) + offset(i)).y;
@@ -126,17 +126,26 @@ inline void fill_painted_sky(const effects::SkyPicture &sky, uint16_t *pixels) n
     });
   }
 }
+// Whether two skies show the same painted picture, and how far apart they are turned, in turns.
+inline bool same_painting(const Sky3DValue &a, const Sky3DValue &b) noexcept {
+  const auto &p = a.picture.value, &q = b.picture.value;
+  return p.generation && p.owner == q.owner && p.slot == q.slot && p.generation == q.generation;
+}
+inline float turned_apart(float a, float b) noexcept {
+  const float turned = std::fabs(a - b);
+  return std::min(turned, 1.0f - turned);
+}
+// A turning picture is repainted this many rows at a time. Rows painted up to eight frames apart sit side by
+// side, so a turn of more than `jump` between two calls, in turns, repaints everything at once.
+inline constexpr int rows_at_once = 8;
+inline constexpr float jump = 3.0f / 360.0f;
 // What these two read; small movements of the sun are not worth a new picture.
 inline bool same_sky_picture(const Sky3DValue &a, const Sky3DValue &b) noexcept {
   const auto same = [](Color3D p, Color3D q) { return p.r == q.r && p.g == q.g && p.b == q.b; };
   // The cosine of one and a half degrees.
   constexpr float still = 0.99966f;
-  const auto &p = a.picture.value, &q = b.picture.value;
-  if(p.owner != q.owner || p.slot != q.slot || p.generation != q.generation) return false;
-  if(p.generation) {
-    const float turned = std::fabs(a.picture_turn - b.picture_turn);
-    return std::min(turned, 1.0f - turned) < 1.5f / 360.0f;
-  }
+  if(same_painting(a, b)) return turned_apart(a.picture_turn, b.picture_turn) < 1.5f / 360.0f;
+  if(a.picture || b.picture) return false;
   return same(a.top, b.top) && same(a.middle, b.middle) && same(a.horizon, b.horizon) && same(a.ground, b.ground) &&
     same(a.sun_color, b.sun_color) && a.sun_strength == b.sun_strength && a.sun.x * b.sun.x + a.sun.y * b.sun.y + a.sun.z * b.sun.z > still;
 }

@@ -2,6 +2,13 @@
 
 #include "effect_view.hpp"
 
+// One copy of what runs once for a tile; a call costs next to nothing there.
+#if defined(__GNUC__)
+#define BLIT3D_SKY_CALL __attribute__((noinline)) inline
+#else
+#define BLIT3D_SKY_CALL inline
+#endif
+
 namespace sdk::effects {
 
 // A painted panorama around the camera, infinitely far away. Columns go once around the horizon and rows
@@ -23,7 +30,8 @@ struct SkyPicture {
   int shift = 0, rows = 0;
   bool smooth = false;
   uint32_t turn = 0;
-  View view;
+  // The direction through the middle of pixel (0, 0), and its steps to the next column and row.
+  Vec3D corner{}, across{}, down{};
   // Where straight up and straight down are on the screen.
   struct Pole {
     bool seen = false;
@@ -31,10 +39,13 @@ struct SkyPicture {
   } poles[2];
 
   void set(const View &seen_from, float turned, bool soft) noexcept {
-    view = seen_from;
+    corner = seen_from.ray(0, 0);
+    const float right = 1.0f / seen_from.focal_x, up = -1.0f / seen_from.focal_y;
+    across = {seen_from.right.x * right, seen_from.right.y * right, seen_from.right.z * right};
+    down = {seen_from.up.x * up, seen_from.up.y * up, seen_from.up.z * up};
     turn = turns(turned);
     smooth = soft;
-    for(int i = 0; i < 2; ++i) poles[i].seen = view.project_direction({0, i ? -1.0f : 1.0f, 0}, poles[i].x, poles[i].y);
+    for(int i = 0; i < 2; ++i) poles[i].seen = seen_from.project_direction({0, i ? -1.0f : 1.0f, 0}, poles[i].x, poles[i].y);
   }
 };
 
@@ -53,11 +64,13 @@ struct SkyPlace {
   uint32_t u;
   int32_t v;
 };
-inline SkyPlace sky_place(const SkyPicture &picture, int x, int y) noexcept {
-  const Vec3D to = picture.view.ray(float(x), float(y));
+BLIT3D_SKY_CALL SkyPlace sky_place(const SkyPicture &picture, int x, int y) noexcept {
+  const float i = float(x), k = float(y);
+  const Vec3D to{picture.corner.x + picture.across.x * i + picture.down.x * k, picture.corner.y + picture.across.y * i + picture.down.y * k,
+                 picture.corner.z + picture.across.z * i + picture.down.z * k};
   const float around = arc_turns(to.x, -to.z), up = arc_turns(to.y, std::sqrt(to.x * to.x + to.z * to.z));
   // Steps between two places round down, so they stay a little inside the picture.
-  constexpr int32_t margin = 64;
+  constexpr int32_t margin = 256;
   const float whole = float(1 << picture.shift) * 65536.0f;
   // Smooth pixels blend the texels around a place, half a texel back from it.
   const int32_t back = picture.smooth ? 32768 : 0, last = (picture.rows - int(picture.smooth)) * 65536 - margin;
@@ -118,114 +131,182 @@ __attribute__((always_inline)) inline uint16x8_t smooth_sky_group(const SkyPictu
 }
 #endif
 
-// Columns [x, x + count) of one row, where no mesh covers it.
+// Columns [x, x + count) of one row: all of them when `Open`, else where no mesh covers it.
+template<bool Open = false>
 inline void sky_picture_run(uint16_t *pixels, const uint16_t *depth, int x, int count, const SkyPicture &picture, SkyPlace at, SkyPlace step,
                             const uint16_t *dither) noexcept {
   int i = 0;
 #if BLIT3D_EFFECTS_NEON
-  for(; i + lanes <= count; i += lanes, at.u += step.u * lanes, at.v += step.v * lanes) {
-    const uint16x8_t stored = vld1q_u16(depth + x + i), open = vceqq_u16(stored, vdupq_n_u16(0));
-    const uint64_t shown = vget_lane_u64(vreinterpret_u64_u8(vmovn_u16(open)), 0);
-    if(!shown) continue;
-    uint16_t *out = pixels + x + i;
-    const uint32_t end = at.u + step.u * (lanes - 1), edge = 0xffffffffu >> picture.shift;
-    const uint32_t from = int32_t(step.u) < 0 ? end : at.u, to = int32_t(step.u) < 0 ? at.u : end;
-    if(picture.smooth && from <= to && to < ~edge) {
+  if(picture.smooth) {
+    for(; i + lanes <= count; i += lanes, at.u += step.u * lanes, at.v += step.v * lanes) {
+      uint16_t *out = pixels + x + i;
+      const uint32_t end = at.u + step.u * (lanes - 1), edge = 0xffffffffu >> picture.shift;
+      const uint32_t from = int32_t(step.u) < 0 ? end : at.u, to = int32_t(step.u) < 0 ? at.u : end;
+      if(from > to || to >= ~edge) {
+        SkyPlace place = at;
+        for(int k = 0; k < lanes; ++k, place.u += step.u, place.v += step.v)
+          if(Open || !depth[x + i + k]) out[k] = sky_texel(picture, place, dither[k]);
+        continue;
+      }
       const uint16x8_t smooth = smooth_sky_group(picture, at, step, vshlq_n_u16(vld1q_u16(dither), 4));
-      vst1q_u16(out, shown == UINT64_MAX ? smooth : vbslq_u16(open, smooth, vld1q_u16(out)));
-      continue;
+      vst1q_u16(out, Open ? smooth : vbslq_u16(vceqq_u16(vld1q_u16(depth + x + i), vdupq_n_u16(0)), smooth, vld1q_u16(out)));
     }
-    SkyPlace place = at;
-    if(!picture.smooth && shown == UINT64_MAX) {
-      const int column = 32 - picture.shift, row = picture.shift;
-      for(int k = 0; k < lanes; ++k, place.u += step.u, place.v += step.v)
-        out[k] = picture.pixels[(size_t(place.v >> 16) << row) + (place.u >> column)];
-      continue;
-    }
-    for(int k = 0; k < lanes; ++k, place.u += step.u, place.v += step.v)
-      if(!depth[x + i + k]) out[k] = sky_texel(picture, place, dither[k]);
   }
 #endif
   for(; i < count; ++i, at.u += step.u, at.v += step.v)
-    if(!depth[x + i]) pixels[x + i] = sky_texel(picture, at, dither[(x + i) & 7]);
+    if(Open || !depth[x + i]) pixels[x + i] = sky_texel(picture, at, dither[(x + i) & 7]);
 }
+
+// Turns places into byte offsets with constant shifts only: a column and a row each need one shift and one mask.
+struct SkyAddress {
+  const uint16_t *pixels;
+  uint32_t columns, rows;
+  int shift;
+  explicit SkyAddress(const SkyPicture &picture) noexcept
+    : pixels(picture.pixels), columns((2u << picture.shift) - 2u), rows(~((2u << picture.shift) - 1u)), shift(picture.shift) {}
+  // A column in units of 2^-16; what passes the edge is masked away.
+  uint32_t u(uint32_t turn) const noexcept { return uint32_t(int32_t(turn) >> (16 - shift)); }
+  // A row times the width, in units of 2^-10.
+  uint32_t v(int32_t row) const noexcept { return shift >= 6 ? uint32_t(row) << (shift - 6) : uint32_t(row >> (6 - shift)); }
+  uint16_t texel(uint32_t at_u, uint32_t at_v) const noexcept {
+    return *reinterpret_cast<const uint16_t *>(reinterpret_cast<const char *>(pixels) + ((at_u >> 15 & columns) | (at_v >> 9 & rows)));
+  }
+};
 
 // A tile of 2^Across by 2^Down pixels between the places at its corners: two above, left and right, and two below.
 template<int Across, int Down>
-inline void sky_picture_tile(const Band &band, const SkyPicture &picture, int x, int y, const SkyPlace *above, const SkyPlace *below) noexcept {
-  const auto part = [](uint32_t from, uint32_t to, int shift) { return int32_t(to - from) >> shift; };
-  const int32_t left_u = part(above[0].u, below[0].u, Down), right_u = part(above[1].u, below[1].u, Down);
-  const int32_t left_v = (below[0].v - above[0].v) >> Down, right_v = (below[1].v - above[1].v) >> Down;
-  const int count = std::min(1 << Across, band.width - x), end = std::min(y + (1 << Down), band.first_row + band.rows);
-  for(int row = std::max(y, band.first_row); row < end; ++row) {
-    const int k = row - y;
-    const SkyPlace left{above[0].u + uint32_t(left_u) * uint32_t(k), above[0].v + left_v * k};
-    const SkyPlace right{above[1].u + uint32_t(right_u) * uint32_t(k), above[1].v + right_v * k};
-    const SkyPlace step{uint32_t(part(left.u, right.u, Across)), (right.v - left.v) >> Across};
-    const size_t line = size_t(row - band.first_row);
-    sky_picture_run(band.pixels + line * band.pixel_stride, band.depth + line * band.depth_stride, x, count, picture, left, step, bayer[row & 7]);
+BLIT3D_SKY_CALL void sky_picture_tile(const Band &band, const SkyPicture &picture, int x, int y, const SkyPlace *above, const SkyPlace *below, bool open) noexcept {
+  const auto part = [](uint32_t from, uint32_t to, int shift) { return uint32_t(int32_t(to - from) >> shift); };
+  const SkyPlace left_step{part(above[0].u, below[0].u, Down), (below[0].v - above[0].v) >> Down};
+  const SkyPlace right_step{part(above[1].u, below[1].u, Down), (below[1].v - above[1].v) >> Down};
+  const int count = std::min(1 << Across, band.width - x), first = std::max(y, band.first_row), end = std::min(y + (1 << Down), band.first_row + band.rows);
+  SkyPlace left{above[0].u + left_step.u * uint32_t(first - y), above[0].v + left_step.v * (first - y)};
+  SkyPlace right{above[1].u + right_step.u * uint32_t(first - y), above[1].v + right_step.v * (first - y)};
+  uint16_t *pixels = band.pixels + size_t(first - band.first_row) * band.pixel_stride + x;
+  if(open && !picture.smooth && count == 1 << Across) {
+    // The step across changes evenly from row to row, so a new row takes four additions.
+    const SkyAddress address(picture);
+    uint32_t row_u = address.u(left.u), row_v = address.v(left.v);
+    uint32_t step_u = address.u(part(left.u, right.u, Across)), step_v = address.v((right.v - left.v) >> Across);
+    const uint32_t down_u = address.u(left_step.u), down_v = address.v(left_step.v);
+    const uint32_t bend_u = address.u(part(left_step.u, right_step.u, Across)), bend_v = address.v((right_step.v - left_step.v) >> Across);
+    for(int rows = end - first; rows > 0; --rows, pixels += band.pixel_stride) {
+      uint32_t u = row_u, v = row_v;
+      // Unrolled completely, GCC works out every place before the first pixel and runs out of registers.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC unroll 4
+#endif
+      for(int i = 0; i < 1 << Across; ++i, u += step_u, v += step_v) pixels[i] = address.texel(u, v);
+      row_u += down_u;
+      row_v += down_v;
+      step_u += bend_u;
+      step_v += bend_v;
+    }
+    return;
+  }
+  const uint16_t *depth = band.depth + size_t(first - band.first_row) * band.depth_stride;
+  for(int row = first; row < end; ++row, pixels += band.pixel_stride, depth += band.depth_stride) {
+    const SkyPlace step{part(left.u, right.u, Across), (right.v - left.v) >> Across};
+    if(open) sky_picture_run<true>(pixels - x, depth, x, count, picture, left, step, bayer[row & 7]);
+    else sky_picture_run<false>(pixels - x, depth, x, count, picture, left, step, bayer[row & 7]);
+    left.u += left_step.u;
+    left.v += left_step.v;
+    right.u += right_step.u;
+    right.v += right_step.v;
   }
 }
 
-// Whether a mesh covers all of a tile's pixels in this band.
-inline bool sky_tile_hidden(const Band &band, int x, int y, int across, int down) noexcept {
-  const int count = std::min(across, band.width - x), end = std::min(y + down, band.first_row + band.rows);
-  for(int row = std::max(y, band.first_row); row < end; ++row) {
-    const uint16_t *depth = band.depth + size_t(row - band.first_row) * band.depth_stride + x;
-    for(int i = 0; i < count; ++i)
-      if(!depth[i]) return false;
+// How much of a tile the meshes leave open.
+enum class SkyTile : uint8_t { Hidden, Mixed, Open };
+inline SkyTile sky_tile(const Band &band, int x, int y, int across, int down) noexcept {
+  const int count = std::min(across, band.width - x), first = std::max(y, band.first_row), end = std::min(y + down, band.first_row + band.rows);
+  const uint16_t *depth = band.depth + size_t(first - band.first_row) * band.depth_stride + x;
+#if BLIT3D_EFFECTS_NEON
+  // Most tiles are all sky.
+  if(count == 2 * lanes) {
+    uint16x8_t any = vdupq_n_u16(0);
+    const uint16_t *line = depth;
+    for(int row = first; row < end; ++row, line += band.depth_stride) any = vorrq_u16(any, vorrq_u16(vld1q_u16(line), vld1q_u16(line + lanes)));
+    const uint16x4_t either = vorr_u16(vget_low_u16(any), vget_high_u16(any));
+    if(!vget_lane_u64(vreinterpret_u64_u16(either), 0)) return SkyTile::Open;
   }
-  return true;
+#endif
+  bool open = false, covered = false;
+  for(int row = first; row < end; ++row, depth += band.depth_stride) {
+    for(int i = 0; i < count; ++i) (depth[i] ? covered : open) = true;
+    if(open && covered) return SkyTile::Mixed;
+  }
+  return open ? SkyTile::Open : SkyTile::Hidden;
 }
 
 // Fills every pixel of depth 0, after the meshes and before water, which shows it through.
 inline void draw_sky_picture(const Band &band, const SkyPicture &picture) noexcept {
-  constexpr int across = 16, down = 8, fine = 4;
-  // Places bend around a pole: nearer than this many pixels tiles are small, and next to it every pixel is exact.
-  constexpr float bent = 64, whirl = 4;
+  constexpr int across = 16, down = 8, half = 8, fine = 4;
+  // Places bend around a pole, so tiles nearer than this many pixels are half as wide, then a quarter, and next
+  // to it every pixel is exact. That keeps them within about half a pixel.
+  constexpr float bent = 64, curled = 20, whirl = 4;
   const auto near_pole = [&picture](int x, int y, int width, int height, float reach) {
     for(const auto &pole : picture.poles) {
+      if(!pole.seen) continue;
       const float dx = pole.x - std::clamp(pole.x, float(x), float(x + width)), dy = pole.y - std::clamp(pole.y, float(y), float(y + height));
-      if(pole.seen && dx * dx + dy * dy < reach * reach) return true;
+      if(dx * dx + dy * dy < reach * reach) return true;
     }
     return false;
   };
   const int end = band.first_row + band.rows;
-  for(int y = band.first_row & ~(down - 1); y < end; y += down) {
-    SkyPlace above[2], below[2];
-    bool known = false;
-    for(int x = 0; x < band.width; x += across) {
-      if(sky_tile_hidden(band, x, y, across, down)) {
-        known = false;
-        continue;
-      }
-      if(!near_pole(x, y, across, down, bent)) {
-        above[0] = known ? above[1] : sky_place(picture, x, y);
-        below[0] = known ? below[1] : sky_place(picture, x, y + down);
-        above[1] = sky_place(picture, x + across, y);
-        below[1] = sky_place(picture, x + across, y + down);
-        known = true;
-        sky_picture_tile<4, 3>(band, picture, x, y, above, below);
-        continue;
-      }
-      known = false;
-      SkyPlace corner[down / fine + 1][across / fine + 1];
-      for(int i = 0; i <= down / fine; ++i)
-        for(int k = 0; k <= across / fine; ++k) corner[i][k] = sky_place(picture, x + k * fine, y + i * fine);
-      for(int top = y; top < y + down; top += fine) {
-        if(top >= end || top + fine <= band.first_row) continue;
-        for(int left = x; left < std::min(x + across, band.width); left += fine) {
-          if(!near_pole(left, top, fine, fine, whirl)) {
-            const SkyPlace *upper = corner[(top - y) / fine] + (left - x) / fine, *lower = upper + across / fine + 1;
-            sky_picture_tile<2, 2>(band, picture, left, top, upper, lower);
+  // Neighbours share their corners, above and below as well as left and right. Wider bands go in several parts.
+  constexpr int tiles = 48;
+  for(int begin = 0; begin < band.width; begin += tiles * across) {
+    SkyPlace places[2][tiles + 1];
+    uint64_t known[2] = {0, 0};
+    int upper = 0;
+    for(int y = band.first_row & ~(down - 1); y < end; y += down, upper ^= 1) {
+      const int lower = upper ^ 1;
+      known[lower] = 0;
+      const auto place = [&](int line, int column) {
+        if(known[line] >> column & 1) return;
+        known[line] |= uint64_t(1) << column;
+        places[line][column] = sky_place(picture, begin + column * across, line == upper ? y : y + down);
+      };
+      for(int tile = 0; tile < tiles && begin + tile * across < band.width; ++tile) {
+        const int x = begin + tile * across;
+        const SkyTile state = sky_tile(band, x, y, across, down);
+        if(state == SkyTile::Hidden) continue;
+        const bool open = state == SkyTile::Open;
+        if(!near_pole(x, y, across, down, bent)) {
+          place(upper, tile);
+          place(upper, tile + 1);
+          place(lower, tile);
+          place(lower, tile + 1);
+          sky_picture_tile<4, 3>(band, picture, x, y, places[upper] + tile, places[lower] + tile, open);
+          continue;
+        }
+        SkyPlace middle[2][across / half + 1];
+        for(int i = 0; i < 2; ++i)
+          for(int k = 0; k <= across / half; ++k) middle[i][k] = sky_place(picture, x + k * half, y + i * down);
+        for(int k = 0; k < across / half && x + k * half < band.width; ++k) {
+          const int side = x + k * half;
+          if(!near_pole(side, y, half, down, curled)) {
+            sky_picture_tile<3, 3>(band, picture, side, y, middle[0] + k, middle[1] + k, open);
             continue;
           }
-          for(int row = std::max(top, band.first_row); row < std::min(top + fine, end); ++row)
-            for(int column = left; column < std::min(left + fine, band.width); ++column) {
-              const size_t line = size_t(row - band.first_row);
-              if(!band.depth[line * band.depth_stride + size_t(column)])
-                band.pixels[line * band.pixel_stride + size_t(column)] = sky_picture_pixel(picture, column, row);
+          for(int top = y; top < y + down; top += fine) {
+            if(top >= end || top + fine <= band.first_row) continue;
+            for(int left = side; left < std::min(side + half, band.width); left += fine) {
+              if(!near_pole(left, top, fine, fine, whirl)) {
+                const SkyPlace high[2] = {sky_place(picture, left, top), sky_place(picture, left + fine, top)};
+                const SkyPlace low[2] = {sky_place(picture, left, top + fine), sky_place(picture, left + fine, top + fine)};
+                sky_picture_tile<2, 2>(band, picture, left, top, high, low, open);
+                continue;
+              }
+              for(int row = std::max(top, band.first_row); row < std::min(top + fine, end); ++row)
+                for(int column = left; column < std::min(left + fine, band.width); ++column) {
+                  const size_t line = size_t(row - band.first_row);
+                  if(!band.depth[line * band.depth_stride + size_t(column)])
+                    band.pixels[line * band.pixel_stride + size_t(column)] = sky_picture_pixel(picture, column, row);
+                }
             }
+          }
         }
       }
     }
@@ -273,3 +354,5 @@ inline void set_picture_colors(const uint16_t *pixels, int width, int rows, Sky3
 }
 
 }
+
+#undef BLIT3D_SKY_CALL

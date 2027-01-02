@@ -494,7 +494,8 @@ public:
   /// @return The picture, or an empty handle on failure.
   Texture3D create_reflection(const Sky3DValue& sky, Error3D& error);
   /// @brief Repaint a reflection picture after the sky changed; no allocation. An equal sky costs
-  /// nothing, so it can be called every frame.
+  /// nothing, so it can be called every frame. While a painted sky turns slowly, every call repaints a part,
+  /// so the picture follows a few calls later.
   /// @param reflection A live picture from any create_reflection().
   /// @param sky The sky; `enabled` is ignored.
   /// @param error InvalidHandle for a texture that is not a reflection picture, or a sky picture that is gone.

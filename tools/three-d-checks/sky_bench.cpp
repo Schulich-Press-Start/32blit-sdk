@@ -107,12 +107,15 @@ int main(int argc, char **argv) {
   // What shiny metal with the look Sky pays when the sky has changed enough.
   const auto metal = renderer->create_reflection(painted, error);
   require(bool(metal), error);
-  std::vector<double> times;
-  for(int i = 0; i < 50; ++i) {
-    painted.picture_turn = float(i % 20) * .05f;
-    const auto begin = Clock::now();
-    require(renderer->update_reflection(metal, painted, error), error);
-    times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - begin).count());
+  for(const bool jumps : {true, false}) {
+    std::vector<double> times;
+    for(int i = 0; i < 200; ++i) {
+      painted.picture_turn = jumps ? float(i % 20) * .05f : float(i) * .0045f;
+      const auto begin = Clock::now();
+      require(renderer->update_reflection(metal, painted, error), error);
+      times.push_back(std::chrono::duration<double, std::micro>(Clock::now() - begin).count());
+    }
+    const double slowest = *std::max_element(times.begin() + 1, times.end());
+    std::printf("metal, %-13s %8.1f us  slowest %8.1f us\n", jumps ? "sky jumps" : "sky turns", median(times), slowest);
   }
-  std::printf("repaint metal       %8.1f us\n", median(times));
 }
