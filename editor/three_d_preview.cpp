@@ -616,7 +616,7 @@ namespace editor {
       SDL_SetTextureBlendMode(v.screen_ui.texture.get(),SDL_BLENDMODE_BLEND);
       SDL_SetTextureScaleMode(v.screen_ui.texture.get(),SDL_ScaleModeNearest);
     }
-    uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr) {
+    uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr,bool mouse_taken=false) {
       ImVec2 available=ImGui::GetContentRegionAvail();
       v.transform_result={};
       if(available.x<32 || available.y<32) {
@@ -671,7 +671,7 @@ namespace editor {
         }
       }
       draw->ChannelsSetCurrent(0);
-      const bool captured=orientation.captured||v.transform_result.captured;
+      const bool captured=mouse_taken||orientation.captured||v.transform_result.captured;
       if(hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {v.left_start=io.MousePos;v.left_dragged=false;}
       if(active && ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
         const float dx=io.MousePos.x-v.left_start.x,dy=io.MousePos.y-v.left_start.y;
@@ -1388,7 +1388,7 @@ namespace editor {
     toolbar_right({gizmo_names[0],gizmo_names[1],gizmo_names[2]});
     for(int mode=0;mode<3;++mode) {
       if(mode) toolbar_next(gizmo_names[mode]);
-      if(mode_button(gizmo_names[mode],view.gizmo_mode==mode)) view.gizmo_mode=mode;
+      if(mode_button(gizmo_names[mode],collision_edit_.empty() && view.gizmo_mode==mode)) {view.gizmo_mode=mode;collision_edit_.clear();}
       item_tooltip("%s (%s)",gizmo_names[mode],gizmo_keys[mode]);
     }
     if(ImGui::BeginPopup("3D view options")) {
@@ -1448,12 +1448,15 @@ namespace editor {
       catch(const std::exception &exception) {notice_=exception.what();}
     }
     const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
-    selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
-    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
-    if(view.scene && view.error.empty())
-      collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),canvas_min,canvas_available},
-                          {scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},show_collision_,*view.scene,*context.assets);
-    else collision_3d_->clear_notes();
+    const auto collision_revision=(revision_<<20)^(three_d_epoch_<<10)^context.generation;
+    const bool collision_ready=view.scene && view.error.empty();
+    const bool collision_taken=collision_ready && edit_collision_3d({view.navigation.camera(),canvas_min,canvas_available},
+                                                                   {scene_,selected_,collision_revision},selected_,*view.scene,*context.assets);
+    selected_=context.canvas(view,selected_,frame_key,pan_key,true,collision_edit_.empty()?editable_transform:nullptr,&selected_parent,collision_taken);
+    // A finished drag changed the document; the next frame shows it with its own revision.
+    if(collision_ready) collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),canvas_min,canvas_available},
+                                            {scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},show_collision_,*view.scene,*context.assets);
+    else if(collision_3d_) collision_3d_->clear_notes();
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
     viewport_notices(canvas_min,{canvas_min.x+canvas_available.x,canvas_min.y+canvas_available.y-legend},

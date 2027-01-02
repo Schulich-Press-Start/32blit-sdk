@@ -16,7 +16,6 @@
 #include "scene_rename.hpp"
 #endif
 #include <array>
-#include <functional>
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -32,7 +31,7 @@ namespace sdk { struct Affine3D; }
 #endif
 
 #ifndef __EMSCRIPTEN__
-namespace editor { class CollisionTools3D; }
+namespace editor { class CollisionTools3D; class PreviewScene3D; struct CollisionSubject3D; namespace view3d { struct Frame; } }
 namespace sdk { class ProjectAssets; }
 #endif
 
@@ -341,8 +340,6 @@ namespace editor {
     void refresh_route();
     void refresh_markers();
     void move_marker(uint32_t object, double x, double y);
-    // Screen position of a point in the scene, in world pixels.
-    using CanvasProjection = std::function<ImVec2(double x, double y)>;
     // The object's BoxCollider2D as the game reads it; empty when it has none or the box is off.
     std::optional<sdk::BoxCollider2D> box_collider(uint32_t object) const;
     void draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project, float stroke) const;
@@ -351,11 +348,20 @@ namespace editor {
     bool draw_collision_tools(const std::filesystem::path &root, uint32_t object, const sdk::ComponentInfo &type);
     // Says what the game ignores or replaces in a collision component.
     void draw_collision_notes(uint32_t object, std::string_view component);
+    // Whether the handles of a collision component are shown for an object.
+    bool edits_collision(uint32_t object, std::string_view component) const;
+    // Runs the handles of an object's box, with the object and the mouse at these world pixels. Returns true while they
+    // own the mouse.
+    bool edit_box_collider(uint32_t object, ImVec2 origin, const CanvasProjection &project, double x, double y, bool hovered);
     bool write_box_collider(uint32_t object, const sdk::BoxCollider2D &before, const sdk::BoxCollider2D &after);
     // Measures the sprite's visible pixels, or its whole frame. Returns why it cannot; empty on success.
     std::string fit_box_collider(const std::filesystem::path &root, uint32_t object, bool whole_frame, sdk::BoxCollider2D &box);
 #ifndef __EMSCRIPTEN__
     std::shared_ptr<sdk::ProjectAssets> assets_3d(const std::filesystem::path &root);
+    // Runs the handles of the edited component, and writes a finished drag to `target` in this scene as one Undo step.
+    // Returns true while they own the mouse.
+    bool edit_collision_3d(const view3d::Frame &frame, const CollisionSubject3D &subject, uint32_t target,
+                           const PreviewScene3D &scene, sdk::ProjectAssets &assets);
     // Fits a collider or character to the entity's mesh as one Undo step, or only says why it cannot. Empty on success.
     std::string fit_collision_3d(const std::filesystem::path &root, uint32_t object, std::string_view component, bool apply);
 #endif
@@ -450,6 +456,9 @@ namespace editor {
     bool show_entities_ = true;
     // Collision outlines of every entity, not only the selected one. View only.
     bool show_collision_ = false;
+    // Collision component whose handles are shown on the selected entity, instead of the transform gizmo. Empty for none.
+    std::string collision_edit_;
+    BoxGizmo2D box_gizmo_;
 #ifndef __EMSCRIPTEN__
     std::unique_ptr<CollisionTools3D> collision_3d_;
 #endif

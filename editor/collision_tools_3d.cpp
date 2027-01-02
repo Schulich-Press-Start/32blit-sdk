@@ -27,9 +27,11 @@ namespace editor {
       return value;
     }
 
-    // Notes under the view's other legends, for the selected object only.
-    void legend(ImDrawList *draw, const view3d::Frame &frame, const std::array<std::vector<std::string>, 3> &notes) {
+    // Help and notes under the view's other legends, for the selected object only.
+    void legend(ImDrawList *draw, const view3d::Frame &frame, size_t edited, const std::array<std::vector<std::string>, 3> &notes) {
       std::string text;
+      if(edited < notes.size()) text = std::string("Editing ") + components[edited] + ". Shift: steps of 0.1 m." +
+                                       (edited == 0 ? " Ctrl: both sides." : "") + " Esc: done.";
       for(size_t part = 0; part < notes.size(); ++part)
         for(const auto &note : notes[part]) text += (text.empty() ? "" : "\n") + std::string(components[part]) + ": " + note;
       if(text.empty()) return;
@@ -90,7 +92,11 @@ namespace editor {
     for(const auto &entry : entries_) {
       sdk::Affine3D world, parent;
       if(!scene.world_transform(entry.object, world) || !scene.parent_transform(entry.object, parent)) continue;
-      const bool selected = entry.object == subject.object;
+      const bool selected = entry.object == subject.object, dragging = selected && gizmo_.dragging();
+      const auto shown = [&](const auto &saved) -> const auto & {
+        const auto *preview = dragging ? std::get_if<std::decay_t<decltype(saved)>>(&gizmo_.value()) : nullptr;
+        return preview ? *preview : saved;
+      };
       const auto show = [&](size_t part) {
         ImVec4 color = colors[part];
         color.w = selected ? 1.f : .6f;
@@ -98,13 +104,87 @@ namespace editor {
         color.w *= .55f;
         draw_lines3d(draw, frame, outline_.query_lines.data(), outline_.query_lines.size(), ImGui::GetColorU32(color), 1);
         draw_lines3d(draw, frame, outline_.lines.data(), outline_.lines.size(), ink, selected ? 2.f : 1.2f);
+        if(selected && part == edited_)
+          draw_lines3d(draw, frame, outline_.guide_lines.data(), outline_.guide_lines.size(), IM_COL32(255, 255, 255, 150), 1);
         if(selected) notes_[part].assign(outline_.notes.begin(), outline_.notes.begin() + std::ptrdiff_t(outline_.note_count));
       };
-      if(entry.collider) { collider_outline3d(*entry.collider, entry.body, entry.hull, world, outline_); show(0); }
-      if(entry.character) { character_outline3d(*entry.character, world, parent, outline_); show(1); }
-      if(entry.trigger) { trigger_outline3d(*entry.trigger, world, outline_); show(2); }
+      if(entry.collider) { collider_outline3d(shown(*entry.collider), entry.body, entry.hull, world, outline_); show(0); }
+      if(entry.character) { character_outline3d(shown(*entry.character), world, parent, outline_); show(1); }
+      if(entry.trigger) { trigger_outline3d(shown(*entry.trigger), world, outline_); show(2); }
     }
-    legend(draw, frame, notes_);
+    if(edited_ < notes_.size()) gizmo_.draw(draw, frame);
+    legend(draw, frame, edited_, notes_);
+  }
+
+  CollisionEdit3D CollisionTools3D::edit(const view3d::Frame &frame, const CollisionSubject3D &subject, std::string_view name,
+                                         const PreviewScene3D &scene, sdk::ProjectAssets &assets) {
+    edited_ = size_t(std::find(std::begin(components), std::end(components), name) - std::begin(components));
+    const Entry *entry = nullptr;
+    if(edited_ < notes_.size()) {
+      // Keeps what draw() read last when it still holds.
+      if(document_ != &subject.document || revision_ != subject.revision || object_ != subject.object) read(subject, all_, assets);
+      if(!entries_.empty() && entries_.back().object == subject.object) entry = &entries_.back();
+    }
+    CollisionValue3D value;
+    sdk::Affine3D world, parent;
+    bool ready = entry && scene.world_transform(subject.object, world) && scene.parent_transform(subject.object, parent);
+    view3d::Vec hull_centre{};
+    if(ready && edited_ == 0 && entry->collider) {
+      value = *entry->collider;
+      if(!entry->hull.points.empty()) {
+        view3d::Vec low = entry->hull.points[0], high = low;
+        for(const auto &p : entry->hull.points) {
+          low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+          high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+        }
+        hull_centre = view3d::mul(view3d::add(low, high), .5f);
+      }
+    } else if(ready && edited_ == 1 && entry->character) {
+      value = *entry->character;
+      const auto feet = character_feet3d(world, parent);
+      world = {};
+      world.m[3] = feet.x; world.m[7] = feet.y; world.m[11] = feet.z;
+    } else if(ready && edited_ == 2 && entry->trigger) value = *entry->trigger;
+    else ready = false;
+    if(!ready) edited_ = 3;
+    const auto &io = ImGui::GetIO();
+    CollisionInput3D input;
+    input.mouse = io.MousePos;
+    input.down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    input.pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !io.KeyAlt;
+    input.released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    input.shift = io.KeyShift;
+    input.both = io.KeyCtrl;
+    input.cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    input.focused = !io.AppFocusLost;
+    input.hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                    ImGui::IsMouseHoveringRect(frame.top, {frame.top.x + frame.size.x, frame.top.y + frame.size.y});
+    return gizmo_.update(frame, ready ? subject.object : sdk::scene_end, subject.revision, value, world, hull_centre, input);
+  }
+
+  bool ScenePreview::edit_collision_3d(const view3d::Frame &frame, const CollisionSubject3D &subject, uint32_t target,
+                                       const PreviewScene3D &scene, sdk::ProjectAssets &assets) {
+    if(!collision_3d_) collision_3d_ = std::make_unique<CollisionTools3D>();
+    const auto &io = ImGui::GetIO();
+    const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !io.WantTextInput;
+    // The keys of the transform gizmo go back to it.
+    if(over && !collision_3d_->gizmo().dragging() && (ImGui::IsKeyPressed(ImGuiKey_W) || ImGui::IsKeyPressed(ImGuiKey_E) || ImGui::IsKeyPressed(ImGuiKey_R)))
+      collision_edit_.clear();
+    const auto id = collision_edit_.empty() ? UINT16_MAX : scene_.type_id(collision_edit_);
+    if(target >= scene_.objects().size() || !writable_ || scene_.objects()[target].source != 0 || id == UINT16_MAX ||
+       !scene_.has_component(scene_.objects()[target], id)) collision_edit_.clear();
+    const auto result = collision_3d_->edit(frame, subject, collision_edit_, scene, assets);
+    if(result.committed) {
+      const auto &gizmo = collision_3d_->gizmo();
+      std::visit([&](const auto &before) {
+        using T = std::decay_t<decltype(before)>;
+        ComponentDraft<T> draft;
+        draft.refresh(before);
+        draft.value = std::get<T>(gizmo.value());
+        if(draft.changed_count()) commit_three_d(target, collision_edit_, draft.changes());
+      }, gizmo.start());
+    } else if(over && !result.captured && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) collision_edit_.clear();
+    return result.captured;
   }
 
   std::string ScenePreview::fit_collision_3d(const std::filesystem::path &root, uint32_t object, std::string_view name, bool apply) {

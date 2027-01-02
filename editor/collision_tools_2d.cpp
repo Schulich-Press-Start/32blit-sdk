@@ -6,7 +6,9 @@
 #endif
 
 #include <imgui.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace editor {
   std::optional<sdk::BoxCollider2D> ScenePreview::box_collider(uint32_t object) const {
@@ -19,13 +21,60 @@ namespace editor {
 
   void ScenePreview::draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project,
                                        float stroke) const {
-    const auto box = box_collider(object);
+    auto box = box_collider(object);
     if(!box) return;
+    const bool editing = edits_collision(object, "BoxCollider2D");
+    if(editing && box_gizmo_.dragging()) box = box_gizmo_.preview();
     const double left = x + box->offset_x, top = y + box->offset_y, right = left + box->width, bottom = top + box->height;
     const ImVec2 points[]{project(left, top), project(right, top), project(right, bottom), project(left, bottom)};
     const bool selected = object == selected_;
     draw.AddPolyline(points, 4, IM_COL32(0, 0, 0, selected ? 255 : 110), ImDrawFlags_Closed, (selected ? 4 : 3) * stroke);
     draw.AddPolyline(points, 4, IM_COL32(233, 151, 55, selected ? 255 : 190), ImDrawFlags_Closed, (selected ? 2 : 1) * stroke);
+    if(!editing) return;
+    for(const auto handle : BoxGizmo2D::handles) {
+      const ImVec2 at = project(left + box->width * (handle.x + 1) * .5, top + box->height * (handle.y + 1) * .5);
+      const auto held = box_gizmo_.handle();
+      const bool lit = (box_gizmo_.hovered() || box_gizmo_.dragging()) && handle.x == held.x && handle.y == held.y;
+      const float size = (lit ? 3.5f : 2.5f) * stroke + 1;
+      draw.AddRectFilled({at.x - size - stroke, at.y - size - stroke}, {at.x + size + stroke, at.y + size + stroke}, IM_COL32(20, 20, 20, 255));
+      draw.AddRectFilled({at.x - size, at.y - size}, {at.x + size, at.y + size}, lit ? IM_COL32(255, 225, 90, 255) : IM_COL32(255, 255, 255, 255));
+    }
+    if(!box_gizmo_.dragging()) return;
+    char text[96];
+    std::snprintf(text, sizeof(text), "%g x %g at %g, %g", double(box->width), double(box->height), double(box->offset_x), double(box->offset_y));
+    const ImVec2 at{points[3].x, points[3].y + 8 * stroke}, size = ImGui::CalcTextSize(text);
+    draw.AddRectFilled({at.x - 4, at.y - 2}, {at.x + size.x + 4, at.y + size.y + 2}, IM_COL32(20, 20, 20, 220), 3);
+    draw.AddText(at, IM_COL32(255, 225, 90, 255), text);
+  }
+
+  bool ScenePreview::edits_collision(uint32_t object, std::string_view component) const {
+    return object == selected_ && collision_edit_ == component;
+  }
+
+  bool ScenePreview::edit_box_collider(uint32_t object, ImVec2 origin, const CanvasProjection &project, double x, double y, bool hovered) {
+    const auto &io = ImGui::GetIO();
+    std::optional<sdk::BoxCollider2D> box;
+    if(collision_edit_ == "BoxCollider2D" && object < scene_.objects().size() && writable_ && scene_.objects()[object].source == 0) box = box_collider(object);
+    if(!box) collision_edit_.clear();
+    BoxGizmo2D::Input input;
+    input.mouse = io.MousePos;
+    input.x = x;
+    input.y = y;
+    input.down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    input.pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    input.released = ImGui::IsMouseReleased(ImGuiMouseButton_Left);
+    input.both = io.KeyCtrl;
+    input.cancel = io.AppFocusLost || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    input.hovered = hovered;
+    const auto result = box_gizmo_.update(object, revision_, box, origin.x, origin.y, project, input);
+    if(result.committed) write_box_collider(object, box_gizmo_.start(), box_gizmo_.preview());
+    else if(hovered && !result.cancelled && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) collision_edit_.clear();
+    if(result.captured) {
+      const auto handle = box_gizmo_.handle();
+      ImGui::SetMouseCursor(!handle.x && !handle.y ? ImGuiMouseCursor_ResizeAll : !handle.y ? ImGuiMouseCursor_ResizeEW : !handle.x ? ImGuiMouseCursor_ResizeNS
+                            : handle.x == handle.y ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeNESW);
+    }
+    return result.captured;
   }
 
   std::optional<ScenePreview::SpriteCell> ScenePreview::sprite_cell(const fs::path &root, const sdk::Sprite &sprite) {
@@ -88,6 +137,13 @@ namespace editor {
     bool edited = false;
     if(writable_ && scene_.objects()[object].source == 0) {
       std::string problem;
+      const bool editing = edits_collision(object, name);
+      if(!scene_.objects()[object].prefab) {
+        if(mode_button("Edit collision", editing)) collision_edit_ = editing ? "" : std::string(name);
+        item_tooltip("%s", flat ? "Drag the box and its edges in the view, in whole pixels. Ctrl moves both sides, Esc cancels."
+                                : "Show handles in the view instead of the transform gizmo. Shift snaps, Esc cancels.");
+        if(flat || fits_mesh) toolbar_next(flat ? "Fit to sprite" : "Fit to model");
+      }
       if(flat) {
         sdk::BoxCollider2D before;
         bool present = false;

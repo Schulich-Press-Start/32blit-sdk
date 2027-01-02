@@ -405,6 +405,82 @@ namespace editor {
       CHECK(value(view, "one", "Collider3D", "offset_y") == "-2");
     }
 
+    // One frame of a scene view with the mouse at a place, as the window backend reports it.
+    void point(ScenePreview &view, ImVec2 mouse, bool down, bool escape = false) {
+      auto &io = ImGui::GetIO();
+      io.AddMousePosEvent(mouse.x, mouse.y);
+      io.AddMouseButtonEvent(0, down);
+      io.AddKeyEvent(ImGuiKey_Escape, escape);
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize({800, 600});
+      ImGui::Begin("viewport");
+      view.draw_viewport(editor->project_, ImGuiKey_F, ImGuiKey_Space, editor->documents_);
+      canvas_min = ImGui::GetItemRectMin();
+      canvas_max = ImGui::GetItemRectMax();
+      ImGui::End();
+      ImGui::Render();
+    }
+    ImVec2 canvas_min{}, canvas_max{};
+
+    static void dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity() {
+      EditorTestAccess test;
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nprefab slime\n  BoxCollider2D width=20 height=20\n"
+        "entity one : slime\n  Transform2D x=100 y=100\nentity two : slime\n  Transform2D x=200 y=100\n");
+      auto &view = test.open("scenes/flat.scene");
+      view.selected_ = view.scene_.find_object("one", false);
+      view.collision_edit_ = "BoxCollider2D";
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      const auto edge = [&](double x) { return view.view_.to_screen(x, 110); };
+      for(const bool escape : {true, false}) {
+        test.point(view, edge(120), false);
+        test.point(view, edge(120), true);
+        test.point(view, edge(126), true);
+        CHECK(view.box_gizmo_.dragging() && !view.dirty(false));
+        if(escape) test.point(view, edge(126), true, true);
+        test.point(view, edge(126), false);
+        CHECK(!view.box_gizmo_.dragging() && view.dirty(false) != escape);
+      }
+      CHECK(value(view, "one", "BoxCollider2D", "width") == "26" && value(view, "two", "BoxCollider2D", "width") == "20");
+      CHECK(value(view, "one", "Transform2D", "x") == "100" && view.selected_ == view.scene_.find_object("one", false));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+      // Without the handles, the same drag on another entity selects and moves as before.
+      view.selected_ = view.scene_.find_object("two", false);
+      view.collision_edit_.clear();
+      test.point(view, view.view_.to_screen(200, 100), false);
+      test.point(view, view.view_.to_screen(200, 100), true);
+      test.point(view, view.view_.to_screen(230, 100), true);
+      test.point(view, view.view_.to_screen(230, 100), false);
+      CHECK(value(view, "two", "Transform2D", "x") == "230");
+    }
+
+    static void dragging_a_3d_shape_is_one_undo_step() {
+      EditorTestAccess test;
+      write(test.root / "scenes/yard.scene", "scene 1 Yard\nentity camera\n  Transform3D z=6\n  Camera3D\nentity ball\n  Transform3D\n  Collider3D shape=1\n");
+      auto &view = test.open("scenes/yard.scene");
+      view.selected_ = view.scene_.find_object("ball", false);
+      view.collision_edit_ = "Collider3D";
+      view.frame_requested_ = true;
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      // Framed, the round handle of the offset is in the middle of the view.
+      const ImVec2 middle{(test.canvas_min.x + test.canvas_max.x) * .5f, (test.canvas_min.y + test.canvas_max.y) * .5f};
+      const ImVec2 away{middle.x, middle.y - 60};
+      for(const bool escape : {true, false}) {
+        test.point(view, middle, false);
+        test.point(view, middle, true);
+        test.point(view, away, true);
+        CHECK(view.collision_3d_->gizmo().dragging() && !view.dirty(false));
+        if(escape) test.point(view, away, true, true);
+        test.point(view, away, false);
+        CHECK(!view.collision_3d_->gizmo().dragging() && view.dirty(false) != escape);
+      }
+      CHECK(std::strtof(value(view, "ball", "Collider3D", "offset_y").c_str(), nullptr) > .1f);
+      CHECK(view.selected_ == view.scene_.find_object("ball", false));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -457,6 +533,8 @@ int main(int argc, char **argv) {
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
+  Test::dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity();
+  Test::dragging_a_3d_shape_is_one_undo_step();
   Test::a_fit_on_an_instance_is_an_override_and_one_undo_step();
   Test::collision_outlines_show_for_every_entity_only_when_asked();
 

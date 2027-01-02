@@ -1,6 +1,7 @@
 #pragma once
 
 #ifndef __EMSCRIPTEN__
+#include "collision_handles_3d.hpp"
 #include "collision_shape_3d.hpp"
 #include "scene.hpp"
 
@@ -28,6 +29,17 @@ namespace editor {
   /// @brief The collision overlay of one scene's 3D view, with the components it read last.
   class CollisionTools3D {
   public:
+    /// @brief Runs the handles of one collision component of the selected object. Call before the view reads the mouse.
+    /// @param frame Camera and screen rectangle of the view.
+    /// @param subject What is shown.
+    /// @param component Component to edit; empty for none, which cancels a drag.
+    /// @param scene The prepared scene, for the world transforms.
+    /// @param assets Loads convex meshes.
+    /// @return What the handles did; after `committed`, gizmo() has the values.
+    CollisionEdit3D edit(const view3d::Frame &frame, const CollisionSubject3D &subject, std::string_view component,
+                         const PreviewScene3D &scene, sdk::ProjectAssets &assets);
+    /// @brief The handles, with the component as it was and as dragged.
+    const CollisionGizmo3D &gizmo() const { return gizmo_; }
     /// @brief Draws the collision of the selected object, and of every other one when asked.
     /// @param draw Target draw list.
     /// @param frame Camera and screen rectangle the image was drawn with.
@@ -54,6 +66,9 @@ namespace editor {
       ConvexHull3D hull;
     };
     void read(const CollisionSubject3D &subject, bool all, sdk::ProjectAssets &assets);
+    CollisionGizmo3D gizmo_;
+    // Component the handles are shown for, as an index into the component list; 3 for none.
+    size_t edited_ = 3;
     std::vector<Entry> entries_;
     const sdk::SceneDocument *document_ = nullptr;
     uint64_t revision_ = UINT64_MAX;

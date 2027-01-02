@@ -289,8 +289,17 @@ namespace editor {
       return frame.texture && frame.min.x < bottom.x && frame.max.x > top.x &&
              frame.min.y < bottom.y && frame.max.y > top.y;
     };
+    bool box_taken = false;
+    if(entities_visible && !paint) {
+      double x = view_.content_x(mouse.x), y = view_.content_y(mouse.y);
+      if(map) { const auto logical = map->world_to_logical_precise({x, y}); x = logical.x; y = logical.y; }
+      const auto edited = std::find_if(markers_.begin(), markers_.end(), [&](const auto &m) { return m.object == selected_; });
+      const bool placed = edited != markers_.end();
+      box_taken = edit_box_collider(placed ? selected_ : sdk::scene_end, placed ? ImVec2(edited->x, edited->y) : ImVec2(), logical_project,
+                                    x, y, hovered && !pan_modifier && !view_.panning());
+    }
     const Marker *hit = nullptr;
-    if(entities_visible && hovered && !paint && !pan_modifier && dragging_ == sdk::scene_end) {
+    if(entities_visible && !box_taken && hovered && !paint && !pan_modifier && dragging_ == sdk::scene_end) {
       float closest = inset * inset * .55f;
       const Marker *sprite_hit = nullptr;
       for(const auto &m : markers_) {
@@ -312,7 +321,7 @@ namespace editor {
       const float marker_edge = radius + stroke;
       if(sprite_hit && (!hit || (hit->object != selected_ && closest > marker_edge * marker_edge))) hit = sprite_hit;
     }
-    if(active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !paint && !hit)
+    if(active && hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !paint && !hit && !box_taken)
       view_.start_pan(ImGuiMouseButton_Left);
     const bool pan_moves = view_.follow_pan(active);
     const bool panning = view_.panning();
