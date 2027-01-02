@@ -20,14 +20,13 @@ namespace editor {
   }
 
   void ScenePreview::draw_box_collider(ImDrawList &draw, uint32_t object, double x, double y, const CanvasProjection &project,
-                                       float stroke) const {
+                                       float stroke, bool selected) const {
     auto box = box_collider(object);
     if(!box) return;
     const bool editing = edits_collision(object, "BoxCollider2D");
     if(editing && box_gizmo_.dragging()) box = box_gizmo_.preview();
     const double left = x + box->offset_x, top = y + box->offset_y, right = left + box->width, bottom = top + box->height;
     const ImVec2 points[]{project(left, top), project(right, top), project(right, bottom), project(left, bottom)};
-    const bool selected = object == selected_;
     draw.AddPolyline(points, 4, IM_COL32(0, 0, 0, selected ? 255 : 110), ImDrawFlags_Closed, (selected ? 4 : 3) * stroke);
     draw.AddPolyline(points, 4, IM_COL32(233, 151, 55, selected ? 255 : 190), ImDrawFlags_Closed, (selected ? 2 : 1) * stroke);
     if(!editing) return;
@@ -48,7 +47,7 @@ namespace editor {
   }
 
   bool ScenePreview::edits_collision(uint32_t object, std::string_view component) const {
-    return object == selected_ && collision_edit_ == component;
+    return object == collision_target() && collision_edit_ == component;
   }
 
   bool ScenePreview::edit_box_collider(uint32_t object, ImVec2 origin, const CanvasProjection &project, double x, double y, bool hovered) {
@@ -138,12 +137,14 @@ namespace editor {
     if(writable_ && scene_.objects()[object].source == 0) {
       std::string problem;
       const bool editing = edits_collision(object, name);
-      if(!scene_.objects()[object].prefab) {
-        if(mode_button("Edit collision", editing)) collision_edit_ = editing ? "" : std::string(name);
-        item_tooltip("%s", flat ? "Drag the box and its edges in the view, in whole pixels. Ctrl moves both sides, Esc cancels."
-                                : "Show handles in the view instead of the transform gizmo. Shift snaps, Esc cancels.");
-        if(flat || fits_mesh) toolbar_next(flat ? "Fit to sprite" : "Fit to model");
+      if(mode_button("Edit collision", editing)) {
+        // The handles belong to what the view shows, so it follows the panel the button is in.
+        scene_.objects()[object].prefab ? show_prefab(object) : show_scene();
+        collision_edit_ = editing ? "" : std::string(name);
       }
+      item_tooltip("%s", flat ? "Drag the box and its edges in the view, in whole pixels. Ctrl moves both sides, Esc cancels."
+                              : "Show handles in the view instead of the transform gizmo. Shift snaps, Esc cancels.");
+      if(flat || fits_mesh) toolbar_next(flat ? "Fit to sprite" : "Fit to model");
       if(flat) {
         sdk::BoxCollider2D before;
         bool present = false;
@@ -154,12 +155,12 @@ namespace editor {
         const auto frame_problem = fit_box_collider(root, object, true, frame);
         ImGui::BeginDisabled(!problem.empty());
         if(compact_button("Fit to sprite")) edited = write_box_collider(object, before, pixels);
-        item_tooltip("Put the box around the visible pixels of the sprite's first frame. One Undo step.");
+        item_tooltip("%s", problem.empty() ? "Put the box around the visible pixels of the sprite's first frame." : problem.c_str());
         ImGui::EndDisabled();
         toolbar_next("Fit to frame");
         ImGui::BeginDisabled(!frame_problem.empty());
         if(compact_button("Fit to frame")) edited |= write_box_collider(object, before, frame);
-        item_tooltip("Put the box around the whole sprite frame, with its transparent border. One Undo step.");
+        item_tooltip("%s", frame_problem.empty() ? "Put the box around the whole sprite frame, with its transparent border." : frame_problem.c_str());
         ImGui::EndDisabled();
       }
 #ifndef __EMSCRIPTEN__
@@ -170,33 +171,32 @@ namespace editor {
           problem = fit_collision_3d(root, object, name, true);
           edited = true;
         }
-        item_tooltip("%s", name == "Collider3D" ? "Set the size and offset from the entity's mesh, for the chosen shape. One Undo step."
-                                                : "Set the radius and height from the entity's mesh. One Undo step.");
+        item_tooltip("%s", !problem.empty() ? problem.c_str() : name == "Collider3D" ? "Set the size and offset from the entity's mesh, for the chosen shape."
+                                                                                     : "Set the radius and height from the entity's mesh.");
         ImGui::EndDisabled();
       }
 #endif
       if(edited) return true;
-      if(!problem.empty()) wrapped_hint("%s", problem.c_str());
     }
     draw_collision_notes(object, name);
     return false;
   }
 
-  void ScenePreview::draw_collision_notes(uint32_t object, std::string_view component) {
-    if(component == "BoxCollider2D") {
-      sdk::BoxCollider2D box;
-      sdk::Transform2D position;
-      bool present = false, placed = false;
-      sdk::SceneError error;
-      const auto &entity = scene_.objects()[object];
-      if(!scene_.decode(entity, box, present, error) || !scene_.decode(entity, position, placed, error)) return;
-      if(!(box.width > 0) || !(box.height > 0)) wrapped_hint("This box is off, because its width or height is 0.");
-      if(position.rotation != 0) wrapped_hint("The game does not turn this box with the entity.");
+  void ScenePreview::draw_collision_notes(uint32_t object, std::string_view component) const {
+    if(component != "BoxCollider2D") {
+#ifndef __EMSCRIPTEN__
+      // The view works the notes out with the outline, for the object it shows.
+      if(collision_3d_ && object == collision_target()) for(const auto &note : collision_3d_->notes(component)) wrapped_hint("%s", note.c_str());
+#endif
       return;
     }
-#ifndef __EMSCRIPTEN__
-    if(!collision_3d_ || object != selected_) return;
-    for(const auto &note : collision_3d_->notes(component)) wrapped_hint("%s", note.c_str());
-#endif
+    sdk::BoxCollider2D box;
+    sdk::Transform2D position;
+    bool present = false, placed = false;
+    sdk::SceneError error;
+    const auto &entity = scene_.objects()[object];
+    if(!scene_.decode(entity, box, present, error) || !scene_.decode(entity, position, placed, error)) return;
+    if(!(box.width > 0) || !(box.height > 0)) wrapped_hint("This box is off: its width or height is 0.");
+    else if(position.rotation != 0) wrapped_hint("A box does not turn with its entity.");
   }
 }

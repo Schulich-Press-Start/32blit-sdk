@@ -7,6 +7,7 @@
 #include "three_d_grid.hpp"
 #include "three_d_zone_overlay.hpp"
 #include "collision_tools_3d.hpp"
+#include "prefab_scene.hpp"
 #include "three_d_rotation.hpp"
 #include "three_d_transform.hpp"
 #include "three_d_game_frame.hpp"
@@ -1360,9 +1361,45 @@ namespace editor {
     return attempted;
   }
 
+  // The prefab gets a small scene of its own in the same renderer, so the edited scene is never touched.
+  void ScenePreview::draw_prefab_3d(const Project &project,bool frame,ImGuiKey frame_key,ImGuiKey pan_key) {
+    auto &context=*three_d_context_->impl_;context.use(project);
+    auto &view=context.meshes[prefab_view_name(path_)];
+    const std::string_view key=scene_.objects()[selected_prefab_].key;
+    const auto revision=(revision_<<20)^(three_d_epoch_<<10)^context.generation;
+    if(!prefab_scene_) prefab_scene_=std::make_unique<PrefabScene>();
+    auto &prefab=*prefab_scene_;
+    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
+    const bool other=framed_prefab_!=key;
+    if(!view.attempted || other || view.revision!=revision_ || view.epoch!=three_d_epoch_ || view.generation!=context.generation) {
+      view.attempted=true;view.revision=revision_;view.epoch=three_d_epoch_;view.generation=context.generation;
+      framed_prefab_=key;frame|=other;
+      // No rooms, game frame or full-screen UI around a single object.
+      view.show_zones=view.show_screen_ui=view.game_frame=false;
+      if(!build_prefab_scene(scene_,selected_prefab_,types_.data(),type_count_,prefab)) view.error=prefab.reason;
+      else context.prepare(view,prefab.document,registry_,false);
+    }
+    const bool ready=view.scene && view.error.empty();
+    const CollisionSubject3D shown{prefab.document,prefab.object,revision^(uint64_t(selected_prefab_)<<40)};
+    if(frame && ready) {
+      Bounds bounds=context.object_bounds(view,prefab.object);
+      V low,high;
+      if(collision_3d_->bounds(shown,*view.scene,*context.assets,low,high)) {bounds.include(low);bounds.include(high);}
+      view.navigation.frame(bounds);view.image_dirty=true;
+    }
+    const ImVec2 top=ImGui::GetCursorScreenPos(),size=ImGui::GetContentRegionAvail();
+    const bool taken=ready && edit_collision_3d({view.navigation.camera(),top,size},shown,selected_prefab_,*view.scene,*context.assets);
+    context.canvas(view,ready?prefab.object:sdk::scene_end,frame_key,pan_key,false,nullptr,nullptr,taken);
+    if(ready) collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),top,size},shown,false,*view.scene,*context.assets);
+    else collision_3d_->clear_notes();
+    const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
+    viewport_notices(top,{top.x+size.x,top.y+size.y-legend},{{view.error,true},{prefab.reason,false},{notice_,true}});
+  }
+
   void ScenePreview::draw_three_d(const Project &project,ImGuiKey frame_key,ImGuiKey pan_key,Documents &documents) {
     auto &context=*three_d_context_->impl_;context.use(project);context.choices();auto &view=context.scenes[this];
     refresh_three_d();
+    if(!collision_3d_) collision_3d_=std::make_unique<CollisionTools3D>();
     // The game-frame guide and screen UI show the size the viewport renders at.
     const auto size=context.active_size();
     view.game_width=size.width;view.game_height=size.height;
@@ -1377,6 +1414,11 @@ namespace editor {
       if(!found) b=view.bounds;
       if(!found && selected_<scene_.objects().size()) {
         sdk::Affine3D t;if(view.scene&&view.scene->world_transform(selected_,t)) {b={};b.include({t.m[3],t.m[7],t.m[11]});}
+        // Something without a model, such as a wall made of a collider alone, is as large as its collision.
+        V low,high;
+        if(view.scene && collision_3d_->bounds({scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},*view.scene,*context.assets,low,high)) {
+          b={};b.include(low);b.include(high);
+        }
       }
       view.navigation.frame(b);view.image_dirty=true;
     }
@@ -1456,7 +1498,7 @@ namespace editor {
     // A finished drag changed the document; the next frame shows it with its own revision.
     if(collision_ready) collision_3d_->draw(ImGui::GetWindowDrawList(),{view.navigation.camera(),canvas_min,canvas_available},
                                             {scene_,selected_,(revision_<<20)^(three_d_epoch_<<10)^context.generation},show_collision_,*view.scene,*context.assets);
-    else if(collision_3d_) collision_3d_->clear_notes();
+    else collision_3d_->clear_notes();
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
     viewport_notices(canvas_min,{canvas_min.x+canvas_available.x,canvas_min.y+canvas_available.y-legend},

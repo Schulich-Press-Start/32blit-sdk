@@ -681,7 +681,7 @@ namespace editor {
     }
     if(entities_visible) for(const auto &m : markers_) if(show_collision_ || m.object == selected_) {
       const auto [x, y] = marker_world(m);
-      draw_box_collider(*draw, m.object, x, y, logical_project, stroke);
+      draw_box_collider(*draw, m.object, x, y, logical_project, stroke, m.object == selected_);
     }
     if(selected_pos) {
       const auto pos = *selected_pos;

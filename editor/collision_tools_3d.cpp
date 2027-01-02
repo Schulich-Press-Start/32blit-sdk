@@ -26,25 +26,6 @@ namespace editor {
       if(!document.decode(object, value, present, error) || !present) return std::nullopt;
       return value;
     }
-
-    // Help and notes under the view's other legends, for the selected object only.
-    void legend(ImDrawList *draw, const view3d::Frame &frame, size_t edited, const std::array<std::vector<std::string>, 3> &notes) {
-      std::string text;
-      if(edited < notes.size()) text = std::string("Editing ") + components[edited] + ". Shift: steps of 0.1 m." +
-                                       (edited == 0 ? " Ctrl: both sides." : "") + " Esc: done.";
-      for(size_t part = 0; part < notes.size(); ++part)
-        for(const auto &note : notes[part]) text += (text.empty() ? "" : "\n") + std::string(components[part]) + ": " + note;
-      if(text.empty()) return;
-      const ImVec2 start{frame.top.x + 8.f, frame.top.y + 16.f + 2 * ImGui::GetTextLineHeightWithSpacing()};
-      const float wrap = std::min(ImGui::GetFontSize() * 26, frame.size.x * .5f);
-      const ImVec2 size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
-      ImVec4 plate = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
-      plate.w = .85f;
-      draw->PushClipRect(frame.top, {frame.top.x + frame.size.x, frame.top.y + frame.size.y}, true);
-      draw->AddRectFilled({start.x - 4, start.y - 2}, {start.x + size.x + 4, start.y + size.y + 2}, ImGui::GetColorU32(plate), 3);
-      draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), start, ImGui::GetColorU32(ImGuiCol_Text), text.c_str(), nullptr, wrap);
-      draw->PopClipRect();
-    }
   }
 
   void CollisionTools3D::clear_notes() { for(auto &notes : notes_) notes.clear(); }
@@ -113,7 +94,27 @@ namespace editor {
       if(entry.trigger) { trigger_outline3d(shown(*entry.trigger), world, outline_); show(2); }
     }
     if(edited_ < notes_.size()) gizmo_.draw(draw, frame);
-    legend(draw, frame, edited_, notes_);
+  }
+
+  bool CollisionTools3D::bounds(const CollisionSubject3D &subject, const PreviewScene3D &scene, sdk::ProjectAssets &assets,
+                                view3d::Vec &low, view3d::Vec &high) {
+    read(subject, false, assets);
+    sdk::Affine3D world, parent;
+    if(entries_.empty() || !scene.world_transform(subject.object, world) || !scene.parent_transform(subject.object, parent)) return false;
+    const auto &entry = entries_.back();
+    bool found = false;
+    const auto include = [&] {
+      for(const auto &p : outline_.lines) {
+        if(!found) low = high = p;
+        found = true;
+        low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+      }
+    };
+    if(entry.collider) { collider_outline3d(*entry.collider, entry.body, entry.hull, world, outline_); include(); }
+    if(entry.character) { character_outline3d(*entry.character, world, parent, outline_); include(); }
+    if(entry.trigger) { trigger_outline3d(*entry.trigger, world, outline_); include(); }
+    return found;
   }
 
   CollisionEdit3D CollisionTools3D::edit(const view3d::Frame &frame, const CollisionSubject3D &subject, std::string_view name,
@@ -164,7 +165,6 @@ namespace editor {
 
   bool ScenePreview::edit_collision_3d(const view3d::Frame &frame, const CollisionSubject3D &subject, uint32_t target,
                                        const PreviewScene3D &scene, sdk::ProjectAssets &assets) {
-    if(!collision_3d_) collision_3d_ = std::make_unique<CollisionTools3D>();
     const auto &io = ImGui::GetIO();
     const bool over = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && !io.WantTextInput;
     // The keys of the transform gizmo go back to it.

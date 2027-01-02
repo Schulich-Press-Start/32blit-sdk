@@ -49,6 +49,15 @@ namespace editor {
     /// @param assets Loads convex meshes.
     void draw(ImDrawList *draw, const view3d::Frame &frame, const CollisionSubject3D &subject, bool all,
               const PreviewScene3D &scene, sdk::ProjectAssets &assets);
+    /// @brief Measures the outlines of the selected object, to frame one that has no model.
+    /// @param subject What is shown.
+    /// @param scene The prepared scene, for the world transforms.
+    /// @param assets Loads convex meshes.
+    /// @param low Receives the lower corner.
+    /// @param high Receives the upper corner.
+    /// @return False when the object has no collision.
+    bool bounds(const CollisionSubject3D &subject, const PreviewScene3D &scene, sdk::ProjectAssets &assets, view3d::Vec &low,
+                view3d::Vec &high);
     /// @brief What the game ignores or replaces in one collision component of the selected object, as drawn last.
     /// @param component Component name.
     /// @return Notes; empty when the component is used as it is.

@@ -105,6 +105,7 @@ add_executable(${editor_target}
   ui_preview.cpp
   scene_canvas.cpp
   collision_tools_2d.cpp
+  prefab_view.cpp
   scene_preview.cpp
   component_help.cpp
   component_setup.cpp
@@ -168,7 +169,7 @@ else()
     editor_project_dialogs.cpp editor_project_rename.cpp)
   target_include_directories(${editor_target} PRIVATE ../libs/three_d)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp collision_shape_3d.cpp collision_fit_3d.cpp collision_handles_3d.cpp collision_tools_3d.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp collision_shape_3d.cpp collision_fit_3d.cpp collision_handles_3d.cpp collision_tools_3d.cpp prefab_scene.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)

@@ -142,15 +142,15 @@ namespace editor {
       out.note(reason);
     };
     if(!straight && (round || body == ColliderBody3D::Moving)) {
-      refuse("A stretched parent skews this shape, and the game refuses that. Use a box that does not move, or even out the parent's scale.");
+      refuse("The parent's scale skews this shape. Only a box that stands still can be skewed.");
       return;
     }
     if(round && !sdk::spatial_query::detail::uniform_scale(pose.scale)) {
-      refuse("A sphere, capsule or cylinder needs the same scale on X, Y and Z. The game refuses this one.");
+      refuse("This shape needs the same scale on X, Y and Z.");
       return;
     }
     if(convex && (hull.points.size() < smallest_hull || hull.points.size() > largest_hull)) {
-      refuse("A convex mesh needs 4 to 32 vertices. The game refuses this one.");
+      refuse("A convex mesh needs 4 to 32 vertices.");
       if(solid) return;
     }
     sdk::ColliderVolume3D volume;
@@ -180,10 +180,10 @@ namespace editor {
           segment(out.lines, sdk::affine3d_point(world, add(offset, hull.points[a])), sdk::affine3d_point(world, add(offset, hull.points[b])));
         break;
     }
-    if(!solid) out.note("RigidBody3D is switched off, so nothing bounces off this. Characters, triggers and rays still find it.");
+    if(!solid) out.note("RigidBody3D is off: only characters, triggers and rays find this.");
     if(boxed && queried) {
       aligned_box(out.query_lines, volume.bounds_low, volume.bounds_high);
-      out.note("Physics uses the exact shape. Characters, triggers and rays use the thin box around it.");
+      out.note("Characters, triggers and rays hit the thin box.");
     }
   }
 
@@ -200,15 +200,15 @@ namespace editor {
     capsule(out.lines, add(feet, {0, controller.height * .5f, 0}), {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, controller.radius,
             controller.height * .5f - controller.radius);
     if(parent.m != sdk::Affine3D{}.m)
-      out.note("The game ignores the parent of a character: it reads Position as a place in the world. Move this entity to the root.");
+      out.note("A character ignores its parent: Position is a place in the world.");
     const auto column = [&](int axis) { return Vec{world.m[size_t(axis)], world.m[size_t(axis) + 4], world.m[size_t(axis) + 8]}; };
     bool scaled = false;
     for(int axis = 0; axis < 3; ++axis) scaled |= std::fabs(dot(column(axis), column(axis)) - 1) > .002f;
     const bool tilted = unit(column(1)).y < .9999f;
     if(scaled || tilted)
-      out.note(scaled && tilted ? "Scale and tilt do not change a character's capsule. Set radius and height instead."
-               : scaled ? "Scale does not change a character's capsule. Set radius and height instead."
-                        : "A character's capsule always stands upright, also when the entity is tilted.");
+      out.note(scaled && tilted ? "Scale and tilt do not change a character."
+               : scaled ? "Scale does not change a character."
+                        : "A character always stands upright.");
   }
 
   void trigger_outline3d(const sdk::TriggerVolume3D &trigger, const sdk::Affine3D &world, CollisionOutline3D &out) {
@@ -225,9 +225,9 @@ namespace editor {
     aligned_box(out.lines, sub(centre, reach), add(centre, reach));
     if(reach.x * reach.y * reach.z > own * 1.001f) {
       box(out.guide_lines, [&](Vec s) { return add(centre, add(mul(axes[0], s.x), add(mul(axes[1], s.y), mul(axes[2], s.z)))); });
-      out.note("A trigger does not turn. The game uses this larger box around the turned one.");
+      out.note("A trigger does not turn: this is the box it uses.");
     }
-    if(!trigger.enabled) out.note("This trigger is switched off.");
+    if(!trigger.enabled) out.note("This trigger is off.");
   }
 }
 #endif

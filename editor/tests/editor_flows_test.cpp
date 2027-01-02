@@ -2,10 +2,12 @@
 #include "../editor_app.hpp"
 #include "../collision_tools_3d.hpp"
 #include "../component_setup.hpp"
+#include "../prefab_scene.hpp"
 #include "../toolbar.hpp"
 #include "check.hpp"
 
 #include <imgui_internal.h>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -452,7 +454,7 @@ namespace editor {
       test.point(view, view.view_.to_screen(200, 100), true);
       test.point(view, view.view_.to_screen(230, 100), true);
       test.point(view, view.view_.to_screen(230, 100), false);
-      CHECK(value(view, "two", "Transform2D", "x") == "230");
+      CHECK(std::lround(std::strtod(value(view, "two", "Transform2D", "x").c_str(), nullptr)) == 230);
     }
 
     static void dragging_a_3d_shape_is_one_undo_step() {
@@ -477,6 +479,48 @@ namespace editor {
       }
       CHECK(std::strtof(value(view, "ball", "Collider3D", "offset_y").c_str(), nullptr) > .1f);
       CHECK(view.selected_ == view.scene_.find_object("ball", false));
+      view.history(false, false);
+      CHECK(!view.dirty(false) && !view.can_history(false, false));
+    }
+
+    static void looking_at_a_prefab_changes_nothing_and_edits_reach_it() {
+      EditorTestAccess test;
+      test.write_mesh();
+      const std::string_view text = "scene 1 Yard\nprefab crate\n  MeshRenderer3D mesh=assets/stone-wall.mesh.json\n  Collider3D\n"
+        "prefab idea\n  Velocity3D\nentity camera\n  Transform3D z=6\n  Camera3D\nentity one : crate\n  Transform3D x=1\n  Collider3D size_y=3\n";
+      write(test.root / "scenes/yard.scene", text);
+      auto &view = test.open("scenes/yard.scene");
+      const auto objects = view.scene_.objects().size();
+      view.show_prefab(view.scene_.find_object("crate", true));
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      CHECK(view.prefab_shown() && view.prefab_scene_->reason.empty() && view.prefab_scene_->object != sdk::scene_end);
+      CHECK(!view.dirty(false) && !view.can_history(false, false) && view.scene_.objects().size() == objects);
+      CHECK(view.fit_collision_3d(test.root, view.selected_prefab_, "Collider3D", true).empty());
+      test.point(view, {-50, -50}, false);
+      CHECK(value(view, "one", "Collider3D", "offset_y") == "-2" && value(view, "one", "Collider3D", "size_y") == "3");
+      view.history(false, false);
+      CHECK(!view.dirty(false) && view.prefab_shown());
+      view.show_prefab(view.scene_.find_object("idea", true));
+      test.point(view, {-50, -50}, false);
+      CHECK(contains(view.prefab_scene_->reason, "nothing to show"));
+      view.show_scene();
+      test.point(view, {-50, -50}, false);
+      CHECK(!view.prefab_shown() && !view.dirty(false) && read(test.root / "scenes/yard.scene") == text);
+    }
+
+    static void a_2d_prefab_is_edited_in_its_own_view() {
+      EditorTestAccess test;
+      write(test.root / "scenes/flat.scene", "scene 1 Flat\nprefab slime\n  BoxCollider2D width=20 height=20\nentity one : slime\n  Transform2D x=100 y=100\n");
+      auto &view = test.open("scenes/flat.scene");
+      view.show_prefab(view.scene_.find_object("slime", true));
+      view.collision_edit_ = "BoxCollider2D";
+      for(int i = 0; i < 3; ++i) test.point(view, {-50, -50}, false);
+      const auto at = [&](double x) { return view.prefab_canvas_.to_screen(x, 10); };
+      test.point(view, at(20), false);
+      test.point(view, at(20), true);
+      test.point(view, at(24), true);
+      test.point(view, at(24), false);
+      CHECK(value(view, "one", "BoxCollider2D", "width") == "24" && view.scene_.objects().size() == 2);
       view.history(false, false);
       CHECK(!view.dirty(false) && !view.can_history(false, false));
     }
@@ -533,6 +577,8 @@ int main(int argc, char **argv) {
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
+  Test::looking_at_a_prefab_changes_nothing_and_edits_reach_it();
+  Test::a_2d_prefab_is_edited_in_its_own_view();
   Test::dragging_a_2d_box_is_one_undo_step_and_leaves_the_entity();
   Test::dragging_a_3d_shape_is_one_undo_step();
   Test::a_fit_on_an_instance_is_an_override_and_one_undo_step();

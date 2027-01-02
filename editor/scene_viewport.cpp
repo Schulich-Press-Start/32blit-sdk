@@ -80,6 +80,10 @@ namespace editor {
     ImGui::EndDisabled();
     if(dirty(map_only_)) item_tooltip("Save or use File > Revert before reloading.");
     if(!ready(project)) return;
+    if(prefab_shown()) {
+      draw_prefab_view(project, frame_key, pan_key);
+      return;
+    }
     if(three_d()) {
 #ifndef __EMSCRIPTEN__
       if(three_d_context_) draw_three_d(project, frame_key, pan_key, documents);
