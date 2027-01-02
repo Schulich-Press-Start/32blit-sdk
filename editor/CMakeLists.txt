@@ -164,7 +164,7 @@ else()
   target_sources(${editor_target} PRIVATE frame_pacing.cpp file_watcher.cpp bridge_client.cpp build_state.cpp process.cpp scene_rename.cpp three_d_zone_overlay.cpp)
   target_sources(${editor_target} PRIVATE editor_game.cpp editor_layout.cpp editor_light_bake.cpp light_bake.cpp editor_project_dialogs.cpp editor_project_rename.cpp)
   target_sources(${editor_target} PRIVATE sdk_api.cpp three_d_preview.cpp three_d_documents.cpp project_references.cpp three_d_grid.cpp three_d_rotation.cpp three_d_game_frame.cpp)
-  target_sources(${editor_target} PRIVATE three_d_transform.cpp)
+  target_sources(${editor_target} PRIVATE three_d_transform.cpp animation_preview.cpp)
   target_link_libraries(${editor_target} PRIVATE EditorPreview3D BlitModelImport)
   target_link_libraries(${editor_target} PRIVATE ${editor_sdl} Threads::Threads)
   option(BLIT_EDITOR_TESTS "Build native 3D editor interaction tests" OFF)
@@ -244,6 +244,10 @@ else()
     target_include_directories(editor_test_InputBindings PRIVATE ../32blit)
     editor_test(ThreeDVariants
       SOURCES tests/three_d_variant_test.cpp sdk_api.cpp three_d_zone_overlay.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
+        ${editor_imgui_sources}
+      LIBS EditorPreview3D BlitEngine)
+    editor_test(AnimationPreview
+      SOURCES tests/animation_preview_test.cpp animation_preview.cpp sdk_api.cpp ../libs/world/three_d_components.cpp ../libs/world/physics_3d_components.cpp
         ${editor_imgui_sources}
       LIBS EditorPreview3D BlitEngine)
     editor_test(ThreeDDescriptorSave SOURCES tests/three_d_descriptor_test.cpp sdk_api.cpp LIBS BlitProjectAssets)

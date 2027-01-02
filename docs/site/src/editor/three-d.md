@@ -109,7 +109,7 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Motion3D` | Constant velocity (metres per second) and spin (degrees per second), applied while the game runs. |
 | `Ragdoll3D` | **Drop** and **Stand up** buttons, and how the character falls. Needs an `Animator3D` on the same entity. See [Try a ragdoll](#try-a-ragdoll). |
 | `ParticleEmitter3D` | Fire, smoke, sparks, steam or an explosion: `preset`, `loop`, `amount`, `size`, `speed`, `life` and colours. It plays in the view. See [3D particles](../start/3d-particles.md). |
-| `Animator3D` | `skeleton` and `animations` files, and lists of the clips and bones in them for `clip`, `upper_clip` and `upper_bone`. The view shows the first pose. See [Animating a mesh](../start/3d-scenes.md#animating-a-mesh-animator3d). |
+| `Animator3D` | `skeleton` and `animations` files, and lists of the clips and bones in them for `clip`, `upper_clip` and `upper_bone`. The view shows the first pose; the row below it [plays the clips](#preview-animations). See [Animating a mesh](../start/3d-scenes.md#animating-a-mesh-animator3d). |
 | `RoundShadow3D` | A soft shadow on the floor below the entity. The view shows it at once: move the entity over a step or a slope to check it. See [Round shadows](../start/3d-lighting.md#round-shadows). |
 | `UvScroll3D` | `scroll_u` and `scroll_v` set the [texture scroll speeds](../start/3d-materials.md#scrolling-a-mesh-texture) of a `MeshRenderer3D` while the game runs. |
 | `PostFx3D` | Exposure, tint, vignette and bloom for the [final 3D image](../start/3d-scenes.md#post-processing-the-3d-image). Attach to a camera or a scene root. |
@@ -125,6 +125,23 @@ An edit is applied as soon as you finish it: a number when you press <kbd>Enter<
 | `Decal3D` | An image stuck to a surface - a scorch mark, a footprint, a hit spark. The standard field rows: `texture` (any project image), `width`/`height` (metres), `pivot_x`/`pivot_y`, `visible`, `lit`, tint `r`, `g`, `b`, `opacity`, `alpha_cutoff`, `blend` (**Cutout**/**Alpha**), `filter` and `depth_bias` (metres the quad floats in front of the surface it marks). The image's own alpha decides the shape. See [Decal3D](../start/3d-billboards.md#decal3d-sticking-a-picture-to-a-surface). |
 
 ![The MeshRenderer3D inspector: Mesh, Material override and Texture override at the top, and the tint, textured, texture and vertex_colors fields under Advanced / all fields](../images/editor/3d/inspector-mesh-renderer.png)
+
+## Preview animations
+
+Select an entity with an `Animator3D`, and the view shows a row of controls below it. You can play its clips and check how it moves without starting the game.
+
+| Control | What it does |
+| --- | --- |
+| **Clip** | The clip to play. The list starts with the one saved in the scene, then the **Rest pose** and the other clips in the animations file. |
+| **Play** / **Pause** | Plays the clip. |
+| **<** and **>** | Pause and move by one frame, which is 1/30 second of game time. |
+| **Loop** | Start again at the end, or stop there. It begins as the entity's `loop`. |
+| **Speed** | Slows the preview down or speeds it up. 1 is the speed in the game, with the entity's own `speed` included. |
+| Time slider | Drag it to any moment. The second number is the length of the clip. A clip with one pose has no length, so there is nothing to play. |
+
+These controls only change the view. The scene is not edited, and there is nothing to save or undo. The preview starts over when you select something else, reload the scene or its files, or start the game. To keep a clip, choose it in the `clip` field of the inspector.
+
+If the rig is unfinished or a file is broken, the view shows what is wrong instead of the controls. If `enabled` is off, turn it on first.
 
 ## Try a ragdoll
 

@@ -4122,6 +4122,18 @@ BLIT3D_VARIANT_BEGIN
     error=Error3D::InvalidHandle;return false;
   }
 
+  bool Scene3D::preview_rig(uint32_t document_index, PreviewRig3D &output) noexcept {
+    auto *state=impl_->active.get();
+    if(!state || state->runtime || document_index>=state->document_objects.size()) return false;
+    const auto index=state->document_objects[document_index];
+    if(index==scene_end) return false;
+    auto &object=state->objects[index];
+    if(!object.alive || !object.rig || object.rig->broken) return false;
+    auto &rig=*object.rig;
+    output={&rig.player,rig.bones.data(),rig.bones.size(),rig.skeleton.get(),rig.animations.get(),&object.animator};
+    return true;
+  }
+
   bool Scene3D::world_transform(uint32_t document_index,Affine3D &output) const noexcept {
     auto *state=impl_->staged?impl_->staged.get():impl_->active.get();
     if(!state || document_index>=state->document_objects.size()) return false;

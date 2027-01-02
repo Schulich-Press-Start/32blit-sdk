@@ -1,11 +1,15 @@
 // Flows that need the whole editor: saving before a start, and adding an entity from a file.
 #include "../editor_app.hpp"
 #include "../component_setup.hpp"
+#include "../frame_pacing.hpp"
 #include "check.hpp"
 
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -201,6 +205,54 @@ namespace editor {
       CHECK(view.scene_.objects().size() == before && !view.dirty(false));
     }
 
+    void draw_view(ScenePreview &view) {
+      ImGui::NewFrame();
+      ImGui::SetNextWindowPos({0, 0});
+      ImGui::SetNextWindowSize({1000, 700});
+      ImGui::Begin("view", nullptr, ImGuiWindowFlags_NoDecoration);
+      requested_frame_ms = std::numeric_limits<double>::infinity();
+      view.draw_three_d(editor->project_, ImGuiKey_F, ImGuiKey_Space, editor->documents_);
+      ImGui::End();
+      ImGui::EndFrame();
+    }
+
+    static void playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection() {
+      EditorTestAccess test;
+      write(test.root / "assets/man.mesh.json", R"({"version":1,"vertices":[[0,0,0,0,0,1,0,0],[1,0,0,0,0,1,0,0],[0,1,0,0,0,1,0,0]],)"
+        R"("skin":[[0,255,0,0],[0,255,0,0],[0,255,0,0]],"primitives":[{"indices":[0,1,2]}]})");
+      write(test.root / "assets/man.skel.json", R"({"version":1,"bones":[{"name":"hips"}]})");
+      write(test.root / "assets/man.anim3d.json", R"({"version":1,"clips":[{"name":"walk","tracks":[{"bone":0,"keys":)"
+        R"([[0,0,0,0,0,0,0,1,1,1,1],[1,1,0,0,0,0,0,1,1,1,1]]}]}]})");
+      write(test.root / "scenes/room.scene", "scene 1 Room\nentity camera\n  Transform3D z=6\n  Camera3D\nentity man\n  Transform3D\n"
+        "  MeshRenderer3D mesh=assets/man.mesh.json\n"
+        "  Animator3D skeleton=assets/man.skel.json animations=assets/man.anim3d.json clip=walk\n");
+      const auto saved = read(test.root / "scenes/room.scene");
+      auto &view = test.open("scenes/room.scene");
+      view.selected_ = view.scene_.find_object("man", false);
+      const auto revision = view.revision_;
+      auto &io = ImGui::GetIO();
+      for(int i = 0; i < 3; ++i) test.draw_view(view);
+      // Nothing plays yet, so the editor may sleep.
+      CHECK(!std::isfinite(requested_frame_ms));
+      const auto &style = ImGui::GetStyle();
+      io.AddMousePosEvent(style.WindowPadding.x + 10, 700 - style.WindowPadding.y - ImGui::GetFontSize());
+      test.draw_view(view);
+      io.AddMouseButtonEvent(0, true);
+      test.draw_view(view);
+      io.AddMouseButtonEvent(0, false);
+      for(int i = 0; i < 3; ++i) test.draw_view(view);
+      CHECK(std::isfinite(requested_frame_ms));
+      CHECK(!view.dirty(false) && !view.can_history(false, false) && view.revision_ == revision);
+      CHECK(read(test.root / "scenes/room.scene") == saved);
+      view.selected_ = 0;
+      test.draw_view(view);
+      CHECK(!std::isfinite(requested_frame_ms));
+      view.selected_ = view.scene_.find_object("man", false);
+      for(int i = 0; i < 2; ++i) test.draw_view(view);
+      CHECK(!std::isfinite(requested_frame_ms));
+      io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+    }
+
     static void an_added_sprite_is_in_the_middle_of_the_2d_view() {
       EditorTestAccess test;
       auto &view = test.open("scenes/a.scene");
@@ -244,6 +296,7 @@ int main(int argc, char **argv) {
   Test::an_added_mesh_stands_on_the_ground_and_one_undo_removes_it();
   Test::an_added_particle_effect_plays_in_the_view_and_refuses_bad_values();
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
+  Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();
 
   ImGui::DestroyContext();

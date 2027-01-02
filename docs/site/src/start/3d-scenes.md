@@ -258,7 +258,8 @@ Distance is measured from the frame's camera to the entity, so the component wor
 
 `Animator3D` deforms the mesh the entity already draws. It sits on the entity that has the
 `MeshRenderer3D` and names the two rig files; the mesh itself has to carry `skin`, one entry per
-vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md).
+vertex. The rig files and their rules are in [3D animation assets](3d-animation-assets.md). To play
+the clips in the editor, see [Preview animations](../editor/three-d.md#preview-animations).
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -321,7 +322,7 @@ A character can play one clip with its legs and another with its arms:
    the skeleton file. That bone and everything below it in the skeleton is the upper body, so the
    arms and the head come with the spine.
 3. Choose the `upper_clip`, for example `aim`. The 3D view shows the first pose of both together.
-4. Press **Preview** to see it move.
+4. Press **Play** below the view to see it move. See [Preview animations](../editor/three-d.md#preview-animations).
 
 A bone that `upper_clip` does not move keeps following `clip`. `upper_clip` uses `fade_seconds` too, so
 the arms rise and drop smoothly. Clear it to give the arms back to the run.

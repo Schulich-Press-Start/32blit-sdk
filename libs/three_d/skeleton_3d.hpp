@@ -320,6 +320,19 @@ namespace sdk {
     }
   }
 
+  /// @brief A bone and every bone below it, such as the upper body of a character.
+  /// @param bones The skeleton, each parent earlier than its child.
+  /// @param count Entries in `bones`, at most skeleton3d_max_bones.
+  /// @param bone Bone slot; any other number selects nothing.
+  /// @return One bit per bone slot.
+  inline uint32_t bone_branch3d(const SkeletonBone3D *bones, size_t count, int bone) noexcept {
+    if(bone < 0 || size_t(bone) >= count) return 0;
+    uint32_t mask = uint32_t(1) << bone;
+    for(size_t child = size_t(bone) + 1; child < count; ++child)
+      if(bones[child].parent >= 0 && (mask >> bones[child].parent & 1u)) mask |= uint32_t(1) << child;
+    return mask;
+  }
+
   /// @brief The two parts of a character that can play their own clip.
   enum class AnimationPart3D : uint8_t {
     /// @brief The whole skeleton.
@@ -411,9 +424,7 @@ namespace sdk {
       if(bone < -1 || bone >= int(bone_count_)) return false;
       if(bone == upper_bone_) return true;
       upper_bone_ = bone;
-      upper_mask_ = bone < 0 ? 0 : uint32_t(1) << bone;
-      for(size_t child = size_t(bone + 1); upper_mask_ && child < bone_count_; ++child)
-        if(bones_[child].parent >= 0 && (upper_mask_ >> bones_[child].parent & 1u)) upper_mask_ |= uint32_t(1) << child;
+      upper_mask_ = bone_branch3d(bones_, bone_count_, bone);
       end_fade(channel(AnimationPart3D::UpperBody));
       ++version_;
       return true;

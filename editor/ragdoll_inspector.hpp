@@ -56,6 +56,8 @@ public:
     commands_.clear();
     status_.clear();
   }
+  /// @brief Reports whether a game with a World is connected.
+  bool game_running() const { return world_; }
   /// @brief Records which entities of the running game can drop.
   /// @param names Names of entities with a Ragdoll3D that console commands can address.
   void set_entities(std::vector<std::string> names) {

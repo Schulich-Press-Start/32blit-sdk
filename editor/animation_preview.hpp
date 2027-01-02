@@ -1,0 +1,103 @@
+#pragma once
+
+#include "three_d_variant.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace editor {
+  /// @brief Plays the clips of the selected character in a 3D scene view.
+  ///
+  /// View state only: it poses the renderer's copy of the character through the runtime's own
+  /// sdk::SkeletonPlayer3D and never touches the scene document. Each frame, call update() before the view is
+  /// drawn and draw_controls() below it.
+  class AnimationPreview {
+  public:
+    /// Game time of one step button press, in seconds.
+    static constexpr float frame_seconds = 1.0f / 30;
+    /// Longest time one update() plays, so a view that was hidden carries on instead of jumping.
+    static constexpr float longest_step_seconds = .1f;
+
+    /// @brief The user's choices. The defaults show the scene as it is saved.
+    struct State {
+      /// Clip; empty text is the rest pose. Without a value, the entity's own.
+      std::optional<std::string> clip;
+      /// Seconds into the clip. The upper body's clip has its own clock.
+      float time = 0, upper_time = 0;
+      /// Starts again at the end. Without a value, as the entity's `loop` says.
+      std::optional<bool> loop;
+      float speed = 1;
+      bool playing = false;
+    };
+
+    /// @brief Forget the choices at the next update(), and show the saved pose again.
+    void reset() noexcept { reset_ = true; }
+    /// @brief Pose the selected character. Starts over when anything but `seconds` changes.
+    /// @param scene The prepared scene, or null while it cannot be shown.
+    /// @param object Selected object, or sdk::scene_end.
+    /// @param key The object's stable key.
+    /// @param stamp A number that changes when the scene file or its assets are read again.
+    /// @param running A game is running.
+    /// @param seconds Time since the last call.
+    /// @return True when the view must be drawn again.
+    bool update(PreviewScene3D *scene, uint32_t object, std::string_view key, uint64_t stamp, bool running, float seconds);
+    /// @brief Reports whether the next frame shows another pose.
+    bool playing() const noexcept { return rig_.player && state_.playing; }
+    /// @brief The current choices.
+    const State &state() const noexcept { return state_; }
+    /// @brief Length of the slider in seconds, as of the last update(); 0 for a still pose.
+    float length() const noexcept { return length_; }
+    /// @brief Why there are no controls, or what is wrong with the chosen clip; empty when all is well.
+    std::string_view message() const noexcept { return message_; }
+
+    /// @brief Choose the clip and go to its start.
+    /// @param name Clip name, empty for the rest pose, or no value for the entity's own.
+    void choose_clip(std::optional<std::string> name);
+    /// @brief Play or pause. Playing from the end starts again.
+    void play(bool on);
+    /// @brief Start again at the end, or stop there.
+    void set_loop(bool on) { state_.loop = on; }
+    /// @brief Show a moment of the clip. Takes effect at the next update().
+    /// @param seconds From 0 to length().
+    void seek(float seconds) { seek_ = seconds; }
+    /// @brief Pause and move by single frames. Takes effect at the next update().
+    /// @param frames Frames of frame_seconds; negative goes back.
+    void step(int frames);
+
+    /// @brief Height the controls need below the view, including the space above them; 0 without a character.
+    float controls_height() const;
+    /// @brief Draw the controls at the cursor.
+    /// @param scene The scene given to update(); it may have been prepared again since.
+    void draw_controls(PreviewScene3D *scene);
+
+  private:
+    bool pose(const State &state);
+    void advance(float seconds);
+    void move_to(float seconds);
+    void measure();
+    std::string_view clip_name() const noexcept;
+    std::string_view upper_clip_name() const noexcept;
+    bool loops() const noexcept;
+
+    State state_;
+    // Follows the last update() until the scene is prepared again; only valid while the view is drawn.
+    sdk::PreviewRig3D rig_;
+    uint32_t object_ = sdk::scene_end;
+    std::string key_;
+    uint64_t stamp_ = 0;
+    bool running_ = false, reset_ = false;
+    // The character of object_ has been posed and must be put back. changed_: a choice was made since the last update.
+    bool posed_ = false, changed_ = false;
+    std::optional<float> seek_;
+    int steps_ = 0;
+    std::string_view message_;
+    float length_ = 0;
+    // Which clock the slider shows: the upper body's while the body stands still.
+    bool upper_leads_ = false;
+
+    int upper_bone_ = -1;
+    float height_ = 0;
+  };
+}

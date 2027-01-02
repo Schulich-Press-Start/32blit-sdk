@@ -1,5 +1,6 @@
 #include "three_d_preview.hpp"
 #ifndef __EMSCRIPTEN__
+#include "animation_preview.hpp"
 #include "scene_preview.hpp"
 #include "scene_field_widgets.hpp"
 #include "project.hpp"
@@ -271,6 +272,7 @@ namespace editor {
       // Particle effects move while this view is shown.
       bool play_particles=true;
       uint64_t particles_ms=0;
+      AnimationPreview animation;
       std::vector<sdk::ZoneDebug3D> zone_boxes;
       // Game-sized screen-UI overlay, rebuilt only when this key changes.
       bool show_screen_ui=true;
@@ -375,6 +377,8 @@ namespace editor {
     uint64_t generation=0;
     uint64_t frame=0;
     std::map<const ScenePreview *,PreviewView> scenes;
+    // The scene drawn last; another one starts its animation preview over.
+    const ScenePreview *shown_scene=nullptr;
     RunningRagdolls ragdolls;
     std::map<std::string,PreviewView,std::less<>> meshes;
     std::vector<PreviewImage> retired;
@@ -616,6 +620,7 @@ namespace editor {
     }
     uint32_t canvas(PreviewView &v,uint32_t selected,ImGuiKey frame_key,ImGuiKey pan_key,bool selection_enabled,const sdk::Transform3D *transform=nullptr,const sdk::Affine3D *parent=nullptr) {
       ImVec2 available=ImGui::GetContentRegionAvail();
+      available.y-=v.animation.controls_height();
       v.transform_result={};
       if(available.x<32 || available.y<32) {
         const view3d::Frame hidden{v.navigation.camera(),{}, {}};
@@ -1438,7 +1443,15 @@ namespace editor {
       try {if(effective(scene_,selected_,registry_,selected_transform)&&!sdk::validate_transform3d(selected_transform)&&view.scene&&view.scene->parent_transform(selected_,selected_parent)) editable_transform=&selected_transform;}
       catch(const std::exception &exception) {notice_=exception.what();}
     }
-    const ImVec2 canvas_min=ImGui::GetCursorScreenPos(),canvas_available=ImGui::GetContentRegionAvail();
+    if(std::exchange(context.shown_scene,this)!=this) view.animation.reset();
+    const bool selected=selected_<scene_.objects().size();
+    if(view.animation.update(view.error.empty()?view.scene.get():nullptr,selected?selected_:sdk::scene_end,selected?scene_.objects()[selected_].key:"",
+                             context.generation+three_d_epoch_,context.ragdolls.game_running(),ImGui::GetIO().DeltaTime)) view.image_dirty=true;
+    if(view.animation.playing()) request_frame(1000.0/30);
+    const float controls=view.animation.controls_height();
+    const ImVec2 canvas_min=ImGui::GetCursorScreenPos();
+    ImVec2 canvas_available=ImGui::GetContentRegionAvail();
+    canvas_available.y-=controls;
     selected_=context.canvas(view,selected_,frame_key,pan_key,true,editable_transform,&selected_parent);
     // The grid legend sits on the canvas's bottom row; keep notices above it.
     const float legend=view.grid.enabled?ImGui::GetFontSize()+12.0f:0.0f;
@@ -1475,6 +1488,7 @@ namespace editor {
       }
       ImGui::EndDragDropTarget();
     }
+    view.animation.draw_controls(view.scene.get());
   }
 }
 #endif
