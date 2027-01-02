@@ -1,7 +1,7 @@
 ---
 title: Your first 3D scene
 order: 60
-summary: Start an empty project, build a small courtyard with a floor, crates, a spinning gem and a character, light it, and walk around in it.
+summary: Start a 3D project, turn its floor into a small courtyard with crates, a spinning gem and a character, aim the sun, and walk around in it.
 ---
 
 In this tutorial you build a small courtyard. It has a stone floor, two crates, a gem that turns by itself, a sun, and a character you can walk around with. Most of it is done in the editor. One file of code, which you can copy, reads the buttons.
@@ -12,94 +12,83 @@ You will need:
 
 - The Windows desktop editor. 3D scenes are not available in the browser editor.
 - CMake and a C++ compiler for **Run**; see [Building](../../start/building.md).
-- The SDK's `examples` folder, for the models.
+- The SDK's `examples` folder, for the character and the paving stones.
 
 ## 1. Create the project
 
 1. Choose **File > New Project...**.
-2. Type `My World` as the **Project name**, click **Create...** and pick a parent folder.
+2. Choose **3D**.
+3. Type `My World` as the **Name**.
+4. **Path** is the folder that the project goes into. Keep it, or click **Browse for folder...** to choose another one.
+5. Click **Create**.
 
-The editor opens the new project. Its startup scene, `scenes/main.scene`, is empty.
+The editor opens the new project and shows `scenes/main.scene`. It already has three entities: a `floor` of 12 by 12 metres, a `camera` and a `sun`.
 
-## 2. Turn on 3D
+Click **Run** on the menu bar to see it as a game. The first build also compiles the SDK, which takes a minute or more. Later builds are much faster. When you have seen the floor, click **Stop**.
 
-A new project builds a 2D game. A few small changes make it a 3D game. Do them before your first **Run**.
+<!-- shot: tut-first3d/new-project.png | The New Project dialog with 3D chosen and My World as the Name -->
 
-1. Choose **File > Project Rendering > 3D Resolution > 320x240**. This is the size of the 3D picture.
-2. Choose **File > New > 3D Scene...**, type `world` as the name, keep the `scenes` folder and click **Create**. The scene opens with one entity, `camera`, and a grid that shows the ground.
-3. In **Project Files**, click `CMakeLists.txt`. In the line that starts with `option(BLIT_SCENE_3D`, change `OFF` to `ON`:
+<!-- shot: tut-first3d/starter-scene.png | The untouched main.scene of the new 3D project in Scene Viewport, floor selected; project My World; Entities open -->
 
-   ```text
-   option(BLIT_SCENE_3D "Enable registered 3D scenes in this game" ON)
-   ```
+## 2. Add the models
 
-4. In **Project Files**, click `blit-project.json` and change the startup scene:
-
-   ```text
-   "scene": "scenes/world.scene",
-   ```
-
-5. Choose **File > Save All**. Then open the project again with **File > Open Project...**, so that the editor also uses the new startup scene.
-
-<!-- shot: tut-first3d/turn-on-3d.png | CMakeLists.txt in Documents with the option line set to ON, the empty 3D scene world.scene in Scene Viewport; project My World; Documents and Scene Viewport open -->
-
-## 3. Add the models
-
-The editor has no built-in cube or floor, so you take models from two examples.
+The editor makes simple shapes for you. The character and the paving stones come from an example.
 
 1. In Windows Explorer, open the SDK's `examples/amberwell-courtyard/assets` folder. Copy everything in it into the `assets` folder of your project.
-2. Do the same with everything in `examples/three-d-physics-workshop/assets`. Let Windows merge the folders. No file is replaced.
-3. In **Project Files**, click **Refresh files**.
+2. In **Project Files**, click **Refresh files**.
 
-**Project Files** now shows `.mesh.json` files in `assets/mesh`, such as `keeper.mesh.json` and `box.mesh.json`.
+**Project Files** now shows `.mesh.json` files in `assets/mesh`, such as `keeper.mesh.json`.
 
 To use your own models later, see [Import a model](import-model.md).
 
-## 4. Lay the floor
+## 3. Pave the floor
 
-1. Click `scenes/world.scene` in **Project Files** to show the scene.
-2. Click **Scene tools...** above the view, open **Add mesh...** and choose `assets/mesh/pavement.mesh.json`. A plain, pale floor appears and is selected.
-3. In the inspector, set **Position XYZ (metres)** to `0`, `0`, `0`. The editor placed the floor on its lowest point. Now its top is at height 0.
-4. Under `MeshRenderer3D`, open **Material override** and choose `assets/material/paver.material.json`. The floor turns into paving stones.
-5. Choose **Add Component > Collider3D**. Leave `shape` on **Box** and set `size_x` to `14`, `size_y` to `0.22`, `size_z` to `12` and `offset_y` to `-0.11`.
+1. In **Entities**, click `floor`.
+2. Under `MeshRenderer3D`, open **Mesh** and choose `assets/mesh/pavement.mesh.json`.
+3. Open **Material override** and choose `assets/material/paver.material.json`.
+4. Open **Texture override** and choose **Material texture**. The floor turns into paving stones.
+5. Under `Collider3D`, click **Fit to model**.
 
-You cannot see the collider. It is the shape the character will stand on. Without it, the character falls.
+The collider is the shape the character stands on. Without it, the character falls. The new floor is a little wider than the old one, so the collider has to grow with it. The view shows the collider of the selected entity as an orange outline. [Set up collision](../collision.md) explains the other shapes.
 
-## 5. Add a character
+## 4. Add a character
 
-1. Click **Scene tools...**, open **Add mesh...** and choose `assets/mesh/keeper.mesh.json`.
-2. Set **Position XYZ (metres)** to `0`, `0`, `0`.
+1. Click **Scene tools...** above the view, open **Add mesh...** and choose `assets/mesh/keeper.mesh.json`.
+2. In the inspector, set **Position XYZ (metres)** to `0`, `0`, `0`.
 3. Set **Material override** to `assets/material/cloth.material.json`.
-4. Choose **Add Component > CharacterController3D**. Keep its values. They give the character a body 1.6 metres tall that can walk, climb low steps and slide along walls.
+4. Choose **Add Component > CharacterController3D** and click **Fit to model**. The character now has a body of its own size that can walk, climb low steps and slide along walls.
 
 The character stands in the middle of the floor. In **Entities** it is called `keeper`. The code uses that name.
 
-## 6. Add crates and a gem
+## 5. Add crates
 
-Use **Scene tools... > Add mesh...** for each row, then set the values in the inspector:
+1. Choose **Scene tools... > Add shape... > Cube**. A white cube stands on the floor.
+2. Set **Position XYZ (metres)** to `3.5`, `0`, `-3`.
+3. Under `MeshRenderer3D`, click the **Color** swatch and choose orange.
+4. Add a second **Cube**. Set its position to `-3.5`, `0`, `-3.5` and its **Color** to violet.
 
-| Mesh | **Position XYZ** | **Material override** | Component to add |
-| --- | --- | --- | --- |
-| `assets/mesh/box.mesh.json` | `3.5`, `0.5`, `-3` | `assets/material/orange.material.json` | `Collider3D` |
-| `assets/mesh/box.mesh.json` | `-3.5`, `0.5`, `-3.5` | `assets/material/violet.material.json` | `Collider3D` |
-| `assets/mesh/tetra.mesh.json` | `-1.5`, `1`, `-1.5` | `assets/material/gold.material.json` | `Motion3D` |
-
-The second crate gets the key `box2`. A new `Collider3D` is a box of 1 metre, which fits the crates.
-
-For the gem (`tetra`), also set **Scale XYZ** to `0.5`, `0.5`, `0.5`, and under `Motion3D` set `angular_y` to `90`. It will turn 90 degrees every second. You need no code for that.
+Each cube is 1 metre wide and has a `Collider3D`, so the character cannot walk through it.
 
 Mistakes are easy to undo: <kbd>Ctrl</kbd>+<kbd>Z</kbd>.
 
-## 7. Add the sun
+## 6. Add a spinning gem
 
-The scene looks dull and flat, because it has no light yet.
+1. Open **Scene tools... > Add shape...**. At the bottom of the list, turn off **Add a Collider3D**. Then click **Cube**.
+2. Set its position to `-1.5`, `0.7`, `-1.5`, **Scale XYZ** to `0.5`, `0.5`, `0.5` and **Color** to yellow.
+3. Choose **Add Component > Motion3D** and set `angular_y` to `90`.
 
-1. Click **Scene tools...** and then **Add directional light from view**.
-2. With the new `directional` entity selected, set **Rotation XYZ (degrees)** to `-45`, `30`, `0`.
+The gem will turn 90 degrees every second. You need no code for that. It gets no collider, because an entity with a collider needs more than `Motion3D` to move.
 
-The floor and the crates light up. Each crate has a bright side and a dark side. A directional light shines the same way everywhere, so its position does not matter.
+The editor remembers the **Add a Collider3D** choice. Turn it on again before you add the next wall or crate.
 
-<!-- shot: tut-first3d/scene-lit.png | The finished courtyard in the 3D view: paving, keeper, two crates, gem; directional selected in the inspector; project My World, scenes/world.scene; Scene Viewport and Entities open -->
+## 7. Aim the sun
+
+1. In **Entities**, click `sun`.
+2. Set **Rotation XYZ (degrees)** to `-45`, `30`, `0`.
+
+Watch the crates while you change the numbers: the bright and the dark sides move. The sun is a directional light. It shines the same way everywhere, so its position does not matter. A scene can have only one that is turned on.
+
+<!-- shot: tut-first3d/scene-lit.png | The finished courtyard in the 3D view: paving, keeper, two crates, gem; sun selected in the inspector; project My World, scenes/main.scene; Scene Viewport and Entities open -->
 
 ## 8. Let the camera follow
 
@@ -216,7 +205,7 @@ void render(uint32_t time) {
 
 ## 10. Run it
 
-Click **Run** on the menu bar. It saves everything first. The first build also compiles the SDK, which takes a minute or more. Later builds are much faster.
+Click **Run**. It saves everything first, then builds your code and starts the game.
 
 | Action | Button | Keyboard |
 | --- | --- | --- |
@@ -227,22 +216,26 @@ You should see the character from behind, with the gem turning to the left. Walk
 
 <!-- shot: tut-first3d/game-running.png | The running game at 320x240 doubled, keeper next to a crate, camera turned a little; project My World -->
 
-> Warning: The floor has no walls around it. If you walk off the edge, the character falls. Click **Stop** and **Run** to start again, or add long crates around the edge.
+> Warning: The floor has no walls around it. If you walk off the edge, the character falls. Click **Stop** and **Run** to start again, or add walls: a **Cube** with a **Scale XYZ** of `14`, `1`, `0.3` is a long, low wall.
+
+> Tip: Save often with **File > Save All**. If the editor or the computer stops before you saved, the editor offers your work back the next time; see [Safety copies](../interface.md#safety-copies).
 
 ## Common mistakes
 
 | Problem | Fix |
 | --- | --- |
-| The scene does not load, or the log names an unknown component such as `Transform3D`. | `BLIT_SCENE_3D` is still `OFF`, or you ran the game before you changed it. Change it, click **Stop**, delete the `build-windows` folder in Windows Explorer and click **Run**. |
-| The 3D components are gone from **Add Component**. | The same mistake: a 2D build writes a component list without them. Fix it as above, then open the project again. |
-| The game shows an empty screen. | `blit-project.json` still names `scenes/main.scene`. |
-| The character falls out of view. | The floor has no `Collider3D`, or its `offset_y` is not `-0.11`. |
+| **Create** is grey in the New Project window. | Choose **3D** first. |
+| You see a 3D scene in the editor, but the game cannot load it. | The project is a 2D game. Choose **File > 3D Game** and click **Run** again. |
+| The character falls out of view. | The floor has no `Collider3D`. Add one and click **Fit to model**. |
 | The character does not move. | Its key must be exactly `keeper`, and it needs `CharacterController3D`. |
-| The scene looks dull and flat. | There is no directional light, or it points up. Its X rotation must be negative. |
-| The floor has no stones. | Choose its **Material override**. |
+| The scene looks dull and flat. | The sun points up, or it was deleted. Its X rotation must be negative. |
+| The scene stops with an error after you add a light. | A scene can have only one directional light that is turned on. Delete the extra one. |
+| The floor has no stones. | Choose its **Material override**, and set **Texture override** to **Material texture**. |
+| The scene shows an error after you add `Motion3D` to the gem. | The gem has a `Collider3D`. Remove it. |
 
 ## Where to go next
 
 - Add more crates. Select one, click **...** at the top of the inspector and choose **Duplicate entity...**.
+- Add another scene, such as a 2D minigame, and switch to it from code with `change_scene`; see [Mix 2D and 3D scenes](../../start/mixed-scenes.md). **File > Startup Scene** chooses which scene opens first.
 - Next tutorial: [Set the mood](set-the-mood.md).
 - [3D scenes](../three-d.md) explains every button of the 3D view, and [3D scenes in code](../../start/3d-scenes.md) every component.

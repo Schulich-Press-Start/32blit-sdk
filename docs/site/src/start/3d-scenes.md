@@ -58,7 +58,7 @@ void render(uint32_t time) {
 
 A project made with **File > New Project...** and **3D** is set up like this already. To turn a 2D project into a 3D one, choose **File > 3D Game** in the editor. [Mix 2D and 3D scenes](mixed-scenes.md) shows a 3D game with a 2D minigame.
 
-In CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library and the scene adapter. The render size (160x120, 320x240, 480x272 or 640x480) is fixed when the game is built; see [Render size](../api/three_d.md#render-size).
+A new 3D project is already set up this way. In a project with its own CMake, `blit_scene_game(game THREE_D SOURCES game.cpp)` links the 3D library and the scene adapter. The render size (160x120, 320x240, 480x272 or 640x480) is fixed when the game is built; see [Render size](../api/three_d.md#render-size).
 
 ### Budgets
 

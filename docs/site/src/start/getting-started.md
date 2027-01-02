@@ -26,9 +26,9 @@ You can look at your scenes without a compiler: the kit's generic player shows e
 4. Check **Path**, the folder that the project folder goes into. Click **Browse for folder...** to pick another.
 5. Click **Create**. The editor creates a child folder with the project name and opens it.
 
-The new project already builds and runs. It contains a manifest, an empty startup scene, an empty `assets/` folder, a component registry and the source of a generic scene game. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
+The new project already builds and runs. It contains a manifest, a startup scene, an `assets/` folder, a component registry and the source of a generic scene game. In a 2D project the scene and the folder are empty. A 3D project starts with a floor, a camera and a sun. [Project layout](project-layout.md) explains each file, and the editor manual's [Projects](../editor/projects.md) page covers the dialog and the manifest fields.
 
-To make a 3D game with the project, turn on 3D before the first **Run**. It is one word in `CMakeLists.txt`; see [Run a 3D scene](../editor/three-d.md#run-a-3d-scene).
+For a 3D game, choose **3D** in step 2 and follow [Your first 3D scene](../editor/tutorials/first-3d-scene.md). To turn a 2D project into a 3D game later, choose **File > 3D Game**.
 
 ## Run it
 

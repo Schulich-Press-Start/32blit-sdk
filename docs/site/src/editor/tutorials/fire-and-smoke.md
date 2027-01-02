@@ -12,7 +12,7 @@ You will need:
 
 ## 1. Light a fire
 
-1. Open `scenes/world.scene`.
+1. Open `scenes/main.scene`.
 2. Choose **Scene tools... > Add particle effect**. A fire starts on the ground in front of the view.
 3. Set **Position XYZ (metres)** to `1.8`, `0`, `-1.5`.
 

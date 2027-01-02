@@ -18,19 +18,15 @@ A new 3D scene contains one entity, `camera`, with `Transform3D` (6 metres along
 
 ### Run a 3D scene
 
-A new project builds for 2D. The 3D library is an option in the project's `CMakeLists.txt`, and it is off at first. Turn it on before the first **Run**:
+The game can only load 3D scenes when it is built as a 3D game. A project made with **File > New Project...** and **3D** already is: click **Run**.
 
-1. Open `CMakeLists.txt` from **Project Files**.
-2. In the line that starts with `option(BLIT_SCENE_3D`, change `OFF` to `ON` and save. It then reads as below.
-3. Click **Run**.
+To run 3D scenes from a 2D project, choose **File > 3D Game**, then click **Run**. The editor also offers this by itself when a scene gets its first 3D component. The next build adds the 3D library, which takes longer once. You do not need to edit `CMakeLists.txt` or delete the build folder. See [Turn 3D on or off](projects.md#turn-3d-on-or-off).
 
-```cmake
-option(BLIT_SCENE_3D "Enable registered 3D scenes in this game" ON)
-```
+**Run** opens the startup scene. If yours is another one, choose it in **File > Startup Scene**.
 
-If you built the project before, CMake remembers the old setting: close the editor, delete the build folder (`build-windows` or `build-linux`) and click **Run** again. With the option off, a 3D scene does not load in the built game, and the build writes a `registry.json` without the 3D components. With it on, the next build writes them back; reopen the project afterwards.
+The example projects with 3D scenes already build for 3D. Their own `CMakeLists.txt` decides that, so **3D Game** is grey there.
 
-The example projects already build for 3D. **Preview** does not use this option: it needs a [generic player](play-and-build.md#preview) built for 3D.
+If you work without the editor, write `"scene3d": true` in `blit-project.json` yourself; see [The game target](../start/building.md#the-game-target). **Preview** does not build your game: it needs a [generic player](play-and-build.md#preview) built for 3D.
 
 ## Navigate the view
 

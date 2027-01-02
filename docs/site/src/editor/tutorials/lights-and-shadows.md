@@ -15,11 +15,11 @@ You will need:
 
 Lamps need the dark.
 
-1. If you have no `sky` entity yet, click **Add entity...**, type `sky`, click **Create** and choose **Add Component > Sky3D**.
-2. Set `time` to `22` and turn `drive_light` off. Now you control the moonlight yourself. If you added fog or weather, turn their `enabled` off.
-3. Select `directional`. Under `Light3D`, set `r` to `150`, `g` to `176`, `b` to `236`, `intensity` to `0.35` and `ambient` to `0.4`.
+1. Open `scenes/main.scene`. If you have no `sky` entity yet, click **Add entity...**, type `sky`, click **Create** and choose **Add Component > Sky3D**.
+2. Open **Preset** and choose **Starry Night**. Leave **Sun lights the scene** on: the sky turns your `sun` into moonlight.
+3. If you added fog or weather, turn their `enabled` off.
 
-The courtyard is dark blue, but you can still see it.
+The courtyard is dark blue, but you can still see it. If it is too dark on your screen, raise `ambient` on `sun`.
 
 > Tip: Do not make a night completely black. A lamp brightens what is there, so a surface that is black without it shows little of its texture.
 
@@ -28,7 +28,7 @@ The courtyard is dark blue, but you can still see it.
 1. Choose **Scene tools... > Add mesh...** and pick `assets/mesh/wall_block.mesh.json`.
 2. Set **Position XYZ (metres)** to `0`, `1.5`, `-6` and **Scale XYZ** to `14`, `3`, `0.3`.
 3. Set **Material override** to `assets/material/brick.material.json`.
-4. Choose **Add Component > Collider3D**, so that the character cannot walk through it. The collider is scaled with the entity.
+4. Choose **Add Component > Collider3D** and click **Fit to model**, so that the character cannot walk through it.
 5. Add `assets/mesh/lantern.mesh.json` the same way. Set its position to `-4`, `1.4`, `-5.6` and its **Material override** to `assets/material/cloth.material.json`.
 
 A brick wall stands at the back, with a lantern on its left.
@@ -71,7 +71,7 @@ A soft shaft of light falls from the lamp. Use the **Rotate** gizmo on the entit
 ## 6. Carry a flashlight
 
 1. Choose **Scene tools... > Add spot light from view**. The new entity is called `spot2`.
-2. Choose **Add Component > Parent3D** and set `parent` to `@keeper`. The light keeps its place in the world, so you move it next.
+2. In **Entities**, drag the row `spot2` onto the row `keeper`. The light is now a child of the character. It keeps its place in the world, so you move it next.
 3. Set **Position XYZ (metres)** to `0`, `1.2`, `-0.3` and **Rotation XYZ (degrees)** to `-15`, `0`, `0`. These values are now measured from the character.
 4. Set `range` to `8` and `angle` to `40`.
 5. Click **Run** and walk around. The light goes where the character looks.
@@ -91,7 +91,7 @@ The spot falls on colliders, so it needs the `Collider3D` of the floor. It also 
 
 For a shadow with the real shape of the model there is a second kind, the ground shadow. Use it by day on a flat floor:
 
-1. On `directional`, turn `cast_shadows` on. Leave `shadow_plane_y` at `0`, the height of the floor.
+1. On `sun`, turn `cast_shadows` on. Leave `shadow_plane_y` at `0`, the height of the floor.
 2. On each mesh that should cast, open **Advanced / all fields** under `MeshRenderer3D` and turn `cast_shadows` on.
 
 Choose one kind per character. Both together make the floor twice as dark. Only the directional light casts ground shadows, and they fall on that one flat height only.
@@ -102,20 +102,20 @@ Baking paints light into the textures. Use it for walls, floors and lamps that n
 
 1. Choose **File > Save All**. Baking reads the saved file.
 2. Choose **Scene tools... > Bake light...**.
-3. Under **Meshes**, click **None**, then tick `pavement` and `wall_block`. The character cannot be ticked, because it moves.
-4. Under **Lights to bake**, keep `directional` and `point` ticked. The spot lights are not in the list. They also shine on baked meshes while the game runs.
+3. Under **Meshes**, click **None**, then tick `floor` and `wall_block`. The character cannot be ticked, because it moves.
+4. Under **Lights to bake**, keep `sun` and `point` ticked. The spot lights are not in the list. They also shine on baked meshes while the game runs.
 5. Set **Detail** to `0.5`. This keeps the textures small: about 170 KiB here. At 1 the stones stay sharper, and it takes about 670 KiB.
 6. Wait for **Texture memory**, then click **Bake** and **Open baked scene**.
 
-Compare the two tabs. In `world_baked.scene` the lantern throws a round glow on the bricks.
+Compare the two tabs. In `main_baked.scene` the lantern throws a round glow on the bricks.
 
-<!-- shot: tut-lights/baked-compare.png | The wall with the lantern side by side: world.scene and world_baked.scene; project My World -->
+<!-- shot: tut-lights/baked-compare.png | The wall with the lantern side by side: main.scene and main_baked.scene; project My World -->
 
-To play the baked scene, write `"scenes/world_baked.scene"` as the `scene` in `blit-project.json` and click **Run**. Keep editing `world.scene`, and bake again after every change to a wall or a baked light.
+To play the baked scene, choose **File > Startup Scene > scenes/main_baked.scene** and click **Run**. Keep editing `main.scene`, and bake again after every change to a wall or a baked light.
 
 Bake when the light and the surface both stay still. Do not bake a lamp that flickers or can be switched off, or a scene where the time of day changes.
 
-> Warning: The baker uses the light as you set it in `Light3D`. It does not know the time in `Sky3D`. This is why step 1 turns `drive_light` off. With it on, a baked night comes out too bright.
+> Note: The sky's light is baked for its time of day now. If you choose another preset or time, bake again.
 
 ## Common mistakes
 

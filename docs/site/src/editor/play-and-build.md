@@ -63,7 +63,7 @@ The editor connects to the preview automatically, so **Game > Pause**, **Step 10
 
 The game starts as its code decides; a scene game opens the manifest's startup scene. If any step fails, the status names the exit code and the log shows the compiler or CMake errors. A failed build does not start an older executable.
 
-A game with a 3D scene needs the 3D library in its build; see [Run a 3D scene](three-d.md#run-a-3d-scene).
+A project with 3D scenes must be a 3D game. If it is not, **Run** offers to turn 3D on first; see [Run a 3D scene](three-d.md#run-a-3d-scene).
 
 The first build compiles the SDK as well as your game and takes a minute or more. After that, the editor leaves out the steps that have nothing to do:
 
