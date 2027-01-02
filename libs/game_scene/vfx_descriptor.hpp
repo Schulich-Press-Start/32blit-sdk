@@ -3,17 +3,10 @@
 #include "../world/sprite_clips.hpp"
 #include "particle_descriptor.hpp"
 #include <optional>
-#include <algorithm>
-#include <numeric>
-#include <stdexcept>
-#include <string_view>
 
 namespace sdk::detail {
-  inline constexpr int vfx_duration_limit = 3600000;
   inline constexpr int vfx_position_limit = 32768;
-  inline constexpr unsigned vfx_cell_limit = 2048u * 2048u - 1;
-  inline constexpr unsigned vfx_layer_limit = 64, vfx_cue_limit = 256;
-  inline constexpr int vfx_text_limit = 256 * 1024;
+  inline constexpr unsigned vfx_layer_limit = 64;
 
   /// Particle layers only: each particle also draws copies of itself trailing back along its velocity, one per
   /// whole pixel of `speed * ms / 1000` (at most `max_length`), fading from the particle's alpha to
@@ -37,8 +30,6 @@ namespace sdk::detail {
     VfxDisc discs[vfx_disc_limit];
   };
 
-  struct VfxCue { unsigned at_ms; std::string cue; };
-
   struct VfxDescriptor {
     std::string name, audio;
     unsigned duration_ms = 600;
@@ -46,51 +37,13 @@ namespace sdk::detail {
     std::vector<VfxCue> cues;
   };
 
-  inline bool vfx_has_suffix(std::string_view path, std::string_view suffix) {
-    return path.size() > suffix.size() && path.substr(path.size() - suffix.size()) == suffix;
-  }
-
-  inline bool vfx_label(std::string_view text) {
-    return !text.empty() && text.size() <= 256 && text.find_first_not_of(' ') != text.npos &&
-      std::none_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; });
-  }
-
-  inline bool vfx_relative_path(std::string_view path) {
-    if(path.empty() || path.size() > 1024 || path.find_first_of(":\\") != path.npos ||
-       std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 32 || c == 127; })) return false;
-    for(;;) {
-      const auto slash = path.find('/');
-      const auto part = path.substr(0, slash);
-      if(part.empty() || part == "." || part == ".." || part.back() == '.' || part.back() == ' ') return false;
-      if(slash == path.npos) return true;
-      path.remove_prefix(slash + 1);
-    }
-  }
-
   inline VfxDescriptor read_vfx_descriptor(const nlohmann::json &json) {
-    using Json = nlohmann::json;
-    const auto text = [](const Json &object, const char *key) -> const std::string & {
-      const auto it = object.find(key);
-      if(it == object.end() || !it->is_string()) throw std::runtime_error(std::string("Expected text for '") + key + "'.");
-      return it->get_ref<const std::string &>();
-    };
-    const auto number = [](const Json &object, const char *key, int min, int max, bool optional = false) {
-      const auto it = object.find(key);
-      if(it == object.end() && optional) return 0;
-      if(it != object.end() && it->is_number_integer() &&
-         (!it->is_number_unsigned() || it->get<uint64_t>() <= static_cast<uint64_t>(max))) {
-        const auto value = it->get<int64_t>();
-        if(value >= min && value <= max) return static_cast<int>(value);
-      }
-      throw std::runtime_error(std::string("Expected '") + key + "' to be an integer from " +
-                               std::to_string(min) + " to " + std::to_string(max) + ".");
-    };
     if(!json.is_object()) throw std::runtime_error("Expected a VFX descriptor object.");
     VfxDescriptor effect;
     uint32_t particle_capacity = 0;
-    effect.name = text(json, "name");
+    effect.name = vfx_text(json, "name");
     if(!vfx_label(effect.name)) throw std::runtime_error("Enter an effect name (1–256 bytes, no control characters).");
-    effect.duration_ms = number(json, "duration_ms", 1, vfx_duration_limit);
+    effect.duration_ms = vfx_integer(json, "duration_ms", 1, vfx_duration_limit);
     if(const auto layers = json.find("layers"); layers != json.end()) {
       if(!layers->is_array() || layers->size() > vfx_layer_limit) throw std::runtime_error("Expected up to 64 sprite layers.");
       effect.layers.reserve(layers->size());
@@ -113,33 +66,31 @@ namespace sdk::detail {
                   throw std::runtime_error("Expected a disc scale from 0 to 1024.");
                 disc.scale = scale->get<float>();
               }
-              if(value.contains("alpha")) disc.alpha = number(value, "alpha", 0, 255);
+              if(value.contains("alpha")) disc.alpha = vfx_integer(value, "alpha", 0, 255);
             }
           } else {
-            layer.sprite = text(entry, "sprite");
+            layer.sprite = vfx_text(entry, "sprite");
             if(!vfx_relative_path(layer.sprite) || vfx_has_suffix(layer.sprite, ".sprite.json"))
               throw std::runtime_error("Choose a project-relative sprite stem without .sprite.json.");
             if(entry.contains("clip") == entry.contains("cell")) throw std::runtime_error("Choose either 'clip' or 'cell'.");
             if(entry.contains("clip")) {
-              layer.clip = text(entry, "clip");
+              layer.clip = vfx_text(entry, "clip");
               if(layer.clip.empty() || layer.clip.find('\0') != layer.clip.npos) throw std::runtime_error("Choose a named sprite clip.");
-              layer.clip_offset_ms = number(entry, "clip_offset_ms", 0, vfx_duration_limit, true);
+              layer.clip_offset_ms = vfx_integer(entry, "clip_offset_ms", 0, vfx_duration_limit, true);
             } else {
-              layer.cell = number(entry, "cell", 0, vfx_cell_limit);
+              layer.cell = vfx_integer(entry, "cell", 0, vfx_cell_limit);
               if(entry.contains("clip_offset_ms")) throw std::runtime_error("Only a clip can have a clip offset.");
             }
           }
-          layer.start_ms = number(entry, "start_ms", 0, static_cast<int>(effect.duration_ms) - 1, true);
-          layer.x = number(entry, "x", -vfx_position_limit, vfx_position_limit, true);
-          layer.y = number(entry, "y", -vfx_position_limit, vfx_position_limit, true);
+          layer.start_ms = vfx_integer(entry, "start_ms", 0, static_cast<int>(effect.duration_ms) - 1, true);
+          layer.x = vfx_integer(entry, "x", -vfx_position_limit, vfx_position_limit, true);
+          layer.y = vfx_integer(entry, "y", -vfx_position_limit, vfx_position_limit, true);
           if(const auto particles = entry.find("particles"); particles != entry.end()) {
             layer.particles = read_particle_config(*particles);
             particle_capacity += layer.particles->capacity;
             if(particle_capacity > 65536) throw std::runtime_error("Combined particle capacity must not exceed 65536.");
             if(const auto seed = entry.find("seed"); seed != entry.end()) {
-              if(!seed->is_number_integer() || seed->get<double>() < 0 || seed->get<double>() > UINT32_MAX)
-                throw std::runtime_error("Expected a seed from 0 to 4294967295.");
-              layer.seed = seed->get<uint32_t>();
+              layer.seed = vfx_seed(*seed);
             }
           } else if(entry.contains("seed")) throw std::runtime_error("Only a particle layer can have a seed.");
           if(const auto streak = entry.find("streak"); streak != entry.end()) {
@@ -148,9 +99,9 @@ namespace sdk::detail {
             for(auto it = streak->begin(); it != streak->end(); ++it)
               if(it.key() != "ms" && it.key() != "max_length" && it.key() != "tail_alpha")
                 throw std::runtime_error("Unknown streak field '" + it.key() + "'.");
-            layer.streak.ms = number(*streak, "ms", 1, 1000);
-            layer.streak.max_length = number(*streak, "max_length", 1, 64);
-            if(streak->contains("tail_alpha")) layer.streak.tail_alpha = number(*streak, "tail_alpha", 0, 255);
+            layer.streak.ms = vfx_integer(*streak, "ms", 1, 1000);
+            layer.streak.max_length = vfx_integer(*streak, "max_length", 1, 64);
+            if(streak->contains("tail_alpha")) layer.streak.tail_alpha = vfx_integer(*streak, "tail_alpha", 0, 255);
           }
           effect.layers.push_back(std::move(layer));
         } catch(const std::exception &error) {
@@ -158,32 +109,13 @@ namespace sdk::detail {
         }
       }
     }
-    if(json.contains("audio")) {
-      effect.audio = text(json, "audio");
-      if(!vfx_relative_path(effect.audio) || !vfx_has_suffix(effect.audio, ".audio.json"))
-        throw std::runtime_error("Choose a project-relative .audio.json cue descriptor.");
-    }
-    if(const auto cues = json.find("cues"); cues != json.end()) {
-      if(!cues->is_array() || cues->size() > vfx_cue_limit) throw std::runtime_error("Expected up to 256 audio cue bindings.");
-      if(!cues->empty() && effect.audio.empty()) throw std::runtime_error("Choose an audio descriptor before binding cues.");
-      effect.cues.reserve(cues->size());
-      for(const auto &entry : *cues) {
-        try {
-          if(!entry.is_object()) throw std::runtime_error("Expected an audio cue binding object.");
-          VfxCue cue{static_cast<unsigned>(number(entry, "at_ms", 0, effect.duration_ms)), text(entry, "cue")};
-          if(cue.cue.empty() || cue.cue.find('\0') != cue.cue.npos) throw std::runtime_error("Choose a cue ID.");
-          effect.cues.push_back(std::move(cue));
-        } catch(const std::exception &error) {
-          throw std::runtime_error("Cue " + std::to_string(effect.cues.size() + 1) + ": " + error.what());
-        }
-      }
-    }
+    read_vfx_cues(json, effect);
     return effect;
   }
 
   inline nlohmann::json write_vfx_descriptor(const VfxDescriptor &effect) {
     using Json = nlohmann::json;
-    Json layers = Json::array(), cues = Json::array();
+    Json layers = Json::array();
     for(const auto &layer : effect.layers) {
       Json value = {{"x", layer.x}, {"y", layer.y}, {"start_ms", layer.start_ms}};
       if(layer.disc_count) {
@@ -205,10 +137,8 @@ namespace sdk::detail {
         value["streak"] = {{"ms", layer.streak.ms}, {"max_length", layer.streak.max_length}, {"tail_alpha", layer.streak.tail_alpha}};
       layers.push_back(std::move(value));
     }
-    for(const auto &[at_ms, cue] : effect.cues) cues.push_back({{"at_ms", at_ms}, {"cue", cue}});
-    Json value = {{"name", effect.name}, {"duration_ms", effect.duration_ms},
-                  {"layers", std::move(layers)}, {"cues", std::move(cues)}};
-    if(!effect.audio.empty()) value["audio"] = effect.audio;
+    Json value = {{"name", effect.name}, {"duration_ms", effect.duration_ms}, {"layers", std::move(layers)}};
+    write_vfx_cues(value, effect);
     return value;
   }
 
@@ -255,58 +185,4 @@ namespace sdk::detail {
   inline unsigned vfx_layer_cell(const VfxLayer &layer, const VfxAnimation *clip, unsigned elapsed) {
     return clip ? clip->cell_at(elapsed - layer.start_ms + layer.clip_offset_ms) : layer.cell;
   }
-
-  // Prepared outside playback. Sorting indices preserves authored order for simultaneous cues.
-  class VfxTimeline {
-  public:
-    void reserve(size_t cues) { order_.reserve(cues); }
-    size_t storage_byte_cost() const { return order_.capacity() * sizeof(size_t); }
-    void prepare(const VfxDescriptor &effect) {
-      duration_ = effect.duration_ms;
-      order_.resize(effect.cues.size());
-      std::iota(order_.begin(), order_.end(), size_t(0));
-      std::sort(order_.begin(), order_.end(), [&](size_t a, size_t b) {
-        const auto first = effect.cues[a].at_ms, second = effect.cues[b].at_ms;
-        return first < second || (first == second && a < b);
-      });
-      stop();
-    }
-
-    void start(uint32_t now) {
-      previous_ = now;
-      elapsed_ = 0;
-      next_ = 0;
-      playing_ = true;
-    }
-
-    template<class Play>
-    void update(uint32_t now, const VfxDescriptor &effect, Play play) {
-      if(!playing_) return;
-      // Also correct across the engine timestamp's uint32_t wrap.
-      const uint32_t delta = now - previous_;
-      // Ignore a stale timestamp rather than jumping to the end.
-      if(delta > UINT32_MAX / 2) return;
-      previous_ = now;
-      elapsed_ += std::min<unsigned>(delta, duration_ - elapsed_);
-      while(next_ < order_.size() && effect.cues[order_[next_]].at_ms <= elapsed_)
-        play(effect.cues[order_[next_++]].cue);
-      if(elapsed_ == duration_) stop();
-    }
-
-    void stop() { playing_ = false; }
-    bool playing() const { return playing_; }
-    bool playing_at(uint32_t now) const {
-      if(!playing_) return false;
-      const uint32_t delta = now - previous_;
-      return delta > UINT32_MAX / 2 || delta < duration_ - elapsed_;
-    }
-    unsigned elapsed() const { return elapsed_; }
-
-  private:
-    std::vector<size_t> order_;
-    size_t next_ = 0;
-    unsigned elapsed_ = 0, duration_ = 0;
-    uint32_t previous_ = 0;
-    bool playing_ = false;
-  };
 }
