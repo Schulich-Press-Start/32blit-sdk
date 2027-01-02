@@ -31,7 +31,7 @@ The project has a 3D resolution in `render3d`, and the preview needs the generic
 A copy of the game is still running. Close every game window, or click **Stop**, and build again.
 
 **The game runs on my computer but not on another one.**
-Share the whole folder with the game: the executable, the DLL files beside it and the `data` folder. See [Release builds](../start/building.md#release-builds).
+Share the whole folder with the game: the executable, the DLL files beside it and the `data` folder. See [Sharing your game](../start/sharing.md).
 
 **A 3D scene works in the editor but not with Run.**
 The project is built without the 3D library. Turn on `BLIT_SCENE_3D` in its `CMakeLists.txt`. See [Run a 3D scene](three-d.md#run-a-3d-scene).

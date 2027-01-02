@@ -104,6 +104,7 @@ Give an entity the name `player` and a `Transform2D` in the editor, save, and cl
 - [Example projects](examples.md): open and play the games in the SDK. [Pong, step by step](pong.md) explains the code of one.
 - [3D scenes in code](3d-scenes.md) and the editor's [3D scenes](../editor/three-d.md): everything for a 3D game.
 - [Building on Windows](building.md): compilers, presets, VS Code and release builds.
+- [Sharing your game](sharing.md): what to give to other people, licences and credits.
 - [Game loop and units](game-loop.md): when each function runs and which units the SDK uses.
 - [World and scenes](../api/world.md) and [Game scene](../api/game_scene.md): entities, components and everything `GameScene` does.
 - [SDK conventions](conventions.md): the rules every SDK API follows.

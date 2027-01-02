@@ -16,4 +16,6 @@ This site documents the SDK a game is built against and the editor used to autho
 
 New here? Make a project with [Getting started](start/getting-started.md), then build [Your first game](start/first-game/your-first-game.md).
 
+The projects whose work is in the SDK are on the [Credits](start/credits.md) page.
+
 Press <kbd>/</kbd> anywhere to search. The theme button in the top bar switches between light and dark.

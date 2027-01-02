@@ -123,7 +123,7 @@ cmake --build build-mingw-release --target game
 cmake --install build-mingw-release --prefix dist
 ```
 
-Share all of `dist/bin/`: the executable, its DLLs and the `data` folder. The install step adds the redistributable MSVC runtime for MSVC Release builds, and the imported DLLs for MinGW builds.
+Share all of `dist/bin/`: the executable, its DLLs, the `data` folder and `LICENSES.txt`. See [Sharing your game](sharing.md). The install step adds the redistributable MSVC runtime for MSVC Release builds, and the imported DLLs for MinGW builds.
 
 ## Building the editor
 
