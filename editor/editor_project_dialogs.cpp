@@ -134,7 +134,10 @@ namespace editor {
       Json manifest{{"name", name}, {"scene", scene}, {"scene3d", three_d}, {"registry", "registry.json"}, {"target", "game"},
                     {"windows", {{"preset", "windows"}, {"build_dir", "build-windows"}, {"exe", "build-windows/Debug/game.exe"}}},
                     {"linux", {{"preset", "linux"}, {"build_dir", "build-linux"}, {"exe", "build-linux/game"}}}};
-      if(three_d) sdk::write_render_profile3d(manifest, {320, 240});
+      if(three_d) {
+        sdk::write_render_profile3d(manifest, {320, 240});
+        manifest["mipmaps"] = true;
+      }
       if(runtime) {
         fs::copy(seed / "Runtime", root / "Runtime", fs::copy_options::recursive);
         if(preview) manifest["windows"]["preview_exe"] = "Runtime/game.exe";
