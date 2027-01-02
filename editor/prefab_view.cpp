@@ -38,9 +38,6 @@ namespace editor {
     toolbar_next("Frame");
     const bool frame = compact_button("Frame") || std::exchange(frame_requested_, false);
     item_tooltip("Show the whole prefab (%s)", ImGui::GetKeyName(frame_key));
-    toolbar_next(("Prefab: " + name).c_str());
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("Prefab: %s", name.c_str());
     const ImVec2 top = ImGui::GetCursorScreenPos(), size = ImGui::GetContentRegionAvail();
 #ifndef __EMSCRIPTEN__
     if(three_d() && three_d_context_) draw_prefab_3d(project, frame, frame_key, pan_key);
