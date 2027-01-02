@@ -7,6 +7,7 @@
 #include "../toolbar.hpp"
 #include "../component_draft.hpp"
 #include "../sky_inspector.hpp"
+#include "../scene_field_widgets.hpp"
 #include "../frame_pacing.hpp"
 #include "check.hpp"
 
@@ -40,6 +41,28 @@ namespace {
   }
 
   bool contains(std::string_view text, std::string_view part) { return text.find(part) != text.npos; }
+
+  // One small valid file of each kind that a 3D component can name.
+  void write_asset_files(const fs::path &root) {
+    constexpr unsigned char tiles[] = {
+      0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0x00,0x00,0x00,0x0d,0x49,0x48,0x44,0x52,0x00,0x00,0x00,0x10,0x00,0x00,0x00,0x10,
+      0x01,0x03,0x00,0x00,0x00,0x25,0x3d,0x6d,0x22,0x00,0x00,0x00,0x06,0x50,0x4c,0x54,0x45,0xce,0xc6,0xb4,0xa6,0xac,0xa0,0x73,
+      0x51,0x73,0x62,0x00,0x00,0x00,0x15,0x49,0x44,0x41,0x54,0x78,0xda,0x63,0x60,0xf8,0xcf,0xc4,0xc0,0x80,0x89,0x18,0xfe,0x33,
+      0x60,0x15,0x07,0x00,0x47,0x8b,0x02,0x1b,0x0d,0x96,0x7e,0xa3,0x00,0x00,0x00,0x00,0x49,0x45,0x4e,0x44,0xae,0x42,0x60,0x82};
+    write(root / "assets/tiles.png", {reinterpret_cast<const char *>(tiles), sizeof(tiles)});
+    write(root / "assets/tiles.sprite.json", R"({"image":"assets/tiles.png","frame_width":8,"frame_height":8,"clips":{"walk":{"loop":true,"frames":[{"cell":0,"duration_ms":100}]}}})");
+    write(root / "assets/menu.ui.json", R"({"width":64,"height":32,"widgets":[{"id":"box","kind":"panel","x":0,"y":0,"w":64,"h":32}]})");
+    write(root / "assets/smoke.vfx3d.json", R"({"name":"Smoke","duration_ms":1000,"loop":true,"layers":[{"look":"puff","particles":{"rate":5}}]})");
+    write(root / "assets/man.mesh.json", R"({"version":1,"vertices":[[0,0,0,0,0,1,0,0],[1,0,0,0,0,1,0,0],[0,1,0,0,0,1,0,0]],)"
+      R"("skin":[[0,255,0,0],[0,255,0,0],[0,255,0,0]],"primitives":[{"indices":[0,1,2]}]})");
+    write(root / "assets/man.skel.json", R"({"version":1,"bones":[{"name":"hips"}]})");
+    write(root / "assets/man.anim3d.json", R"({"version":1,"clips":[{"name":"walk","tracks":[{"bone":0,"keys":)"
+      R"([[0,0,0,0,0,0,0,1,1,1,1],[1,1,0,0,0,0,0,1,1,1,1]]}]}]})");
+    write(root / "assets/box.mesh.json", editor::shape_mesh_json(editor::shape_choices_3d[0].shape));
+    // 16-bit mono silence.
+    std::string tone("RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\1\0\1\0\x22\x56\0\0\x44\xac\0\0\2\0\x10\0data\x8\0\0\0", 44);
+    write(root / "assets/tone.wav", tone + std::string(8, '\0'));
+  }
 
   fs::path self;
   SDL_Renderer *renderer;
@@ -501,6 +524,87 @@ namespace editor {
       ImGui::EndFrame();
     }
 
+    static void every_field_of_every_3d_component_can_be_edited() {
+      EditorTestAccess test;
+      write_asset_files(test.root);
+      // What a component needs beside it and in its own fields before it is complete. References are set by the test.
+      struct Setup { std::string_view component, beside, fields; };
+      constexpr Setup setups[] = {
+        {"MeshRenderer3D", "", "mesh=assets/man.mesh.json reflection_picture=assets/tiles.png"},
+        {"Sprite3D", "", "asset=assets/tiles clip=walk"}, {"Ui3D", "", "asset=assets/menu.ui.json"},
+        {"Decal3D", "", "texture=assets/tiles.png"}, {"AudioEmitter3D", "", "clip=assets/tone.wav"},
+        {"Vfx3D", "", "asset=assets/smoke.vfx3d.json"}, {"Collider3D", "", "convex_mesh=assets/box.mesh.json"},
+        {"Lod3D", "MeshRenderer3D", "mesh_1=assets/man.mesh.json"}, {"UvScroll3D", "MeshRenderer3D", ""},
+        {"Animator3D", "MeshRenderer3D", "skeleton=assets/man.skel.json animations=assets/man.anim3d.json clip=walk upper_bone=hips"},
+        {"Ragdoll3D", "Animator3D", ""}, {"RigidBody3D", "Collider3D", ""}, {"Velocity3D", "RigidBody3D", ""},
+        {"CameraRig3D", "Camera3D", ""}, {"AudioZone3D", "Zone3D", ""}, {"BuoyancyZone3D", "", "surface=0"},
+      };
+      const auto setup_of = [&](std::string_view component) {
+        for(const auto &setup : setups) if(setup.component == component) return setup;
+        return Setup{component, "", ""};
+      };
+      std::string refused;
+      unsigned components = 0, references = 0;
+      for(uint16_t id = 0; id < sdk::component_count(); ++id) {
+        const auto &native = *sdk::component_by_id(id);
+        const std::string_view name = native.name;
+        if(!native.builtin || name.size() < 2 || name.substr(name.size() - 2) != "3D") continue;
+        ++components;
+        std::string text = "scene 1 Fields\nentity left\n  Transform3D x=-3\n  Collider3D\n  RigidBody3D\n"
+          "entity right\n  Transform3D x=3\n  Collider3D\n  RigidBody3D\nentity room_a\n  Transform3D x=-3\n  Zone3D half_x=3 half_y=2 half_z=2\n"
+          "entity room_b\n  Transform3D x=3\n  Zone3D half_x=3 half_y=2 half_z=2\nentity subject\n";
+        if(name != "Transform3D") text += "  Transform3D\n";
+        for(auto setup = setup_of(name); ; setup = setup_of(setup.beside)) {
+          text += "  " + std::string(setup.component) + " " + std::string(setup.fields) + "\n";
+          if(setup.beside.empty()) break;
+        }
+        const std::string path = "scenes/" + std::string(name) + ".scene";
+        write(test.root / path, text);
+        auto &view = test.open(path.c_str());
+        const auto subject = view.scene_.find_object("subject", false);
+        const auto type_id = view.scene_.type_id(name);
+        const auto *type = type_id == UINT16_MAX ? nullptr : view.scene_.type(type_id);
+        if(!type) { refused += std::string(name) + ": not in the registry\n"; continue; }
+        const auto put = [&](uint8_t field, const std::string &value) {
+          const std::string_view written = value;
+          view.notice_.clear();
+          const bool ok = view.edit_scene_field(subject, type_id, field, &written);
+          if(!ok) refused += std::string(name) + "." + type->fields[field].name + "=" + value + ": " + view.notice_ + "\n";
+          return ok;
+        };
+        bool second = false;
+        for(uint8_t i = 0; i < type->field_count; ++i) {
+          const auto &field = type->fields[i];
+          if(field.type != sdk::FieldType::Entity) continue;
+          ++references;
+          const bool room = std::string_view(field.name).substr(0, 4) == "zone";
+          put(i, second ? room ? "@room_b" : "@right" : room ? "@room_a" : "@left");
+          second = true;
+        }
+        // The references stay set. Each other value is written alone and taken back.
+        if(!view.refresh_three_d()) refused += std::string(name) + " cannot be drawn\n";
+        for(uint8_t i = 0; i < type->field_count; ++i) {
+          const auto &field = type->fields[i];
+          if(field.type == sdk::FieldType::Entity) continue;
+          char buffer[sdk::max_value_text];
+          const auto *set = component_value(view.scene_, view.scene_.objects()[subject], name, field.name);
+          const auto *usual = set ? set : field_default(view.registry_, *type, field, buffer);
+          const std::string current = usual ? usual : "";
+          std::vector<std::string> values{current};
+          if(field.choice_count) for(uint8_t c = 0; c < field.choice_count; ++c) values.push_back(std::to_string(field.choices[c].value));
+          else if(field.type == sdk::FieldType::Bool) values = {"true", "false"};
+          else if(field.type == sdk::FieldType::Float) values.push_back(std::to_string(std::strtof(current.c_str(), nullptr) * .99f));
+          for(const auto &value : values) {
+            const auto revision = view.revision_;
+            if(put(i, value) && view.revision_ != revision) view.history(false, false);
+          }
+        }
+        while(view.can_history(false, false)) view.history(false, false);
+      }
+      if(!refused.empty()) std::fprintf(stderr, "Refused:\n%s", refused.c_str());
+      CHECK(refused.empty() && components > 30 && references >= 7);
+    }
+
     static void a_camera_added_from_a_flat_view_is_flat() {
       EditorTestAccess test;
       auto &view = test.open("scenes/room.scene");
@@ -819,6 +923,7 @@ int main(int argc, char **argv) {
   Test::an_added_spot_light_is_ready_and_one_undo_removes_it();
   Test::holding_a_mesh_is_one_undo_step_and_an_instance_can_differ();
   Test::a_sky_preset_is_one_undo_step();
+  Test::every_field_of_every_3d_component_can_be_edited();
   Test::a_camera_added_from_a_flat_view_is_flat();
   Test::playing_a_clip_leaves_the_scene_alone_and_ends_with_the_selection();
   Test::an_added_sprite_is_in_the_middle_of_the_2d_view();

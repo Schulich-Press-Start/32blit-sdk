@@ -116,6 +116,8 @@ namespace editor {
         const auto &f=native->fields[i];
         const auto *authored=sdk::find_field(*type,f.name);
         if(!authored || authored->type!=f.type) throw std::runtime_error(std::string(native->name)+" registry field mismatch: "+f.name);
+        // A reference stays text in the document. As in SceneDocument::decode, its handle is left invalid.
+        if(f.type==sdk::FieldType::Entity) continue;
         const auto id=static_cast<uint8_t>(authored-type->fields);
         const char *text=field_value(doc,local,id);
         if(!text) text=field_value(doc,inherited,id);
