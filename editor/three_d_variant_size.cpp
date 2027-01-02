@@ -26,6 +26,11 @@ namespace editor {
       bool preview_rig(uint32_t document_index, sdk::PreviewRig3D &output) noexcept override {
         return scene_.preview_rig(document_index, output);
       }
+      bool preview_effect(uint32_t document_index, uint32_t time_ms) noexcept override { return scene_.preview_effect(document_index, time_ms); }
+      EffectCounts3D effect_counts() const noexcept override {
+        const auto stats = scene_.stats();
+        return {stats.particles, stats.session.particle_pixels, stats.session.particle_image_pixels, stats.effect_triangles};
+      }
       bool world_transform(uint32_t document_index, sdk::Affine3D &output) const noexcept override {
         return scene_.world_transform(document_index, output);
       }

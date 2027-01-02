@@ -81,6 +81,7 @@ namespace editor {
       {"ScreenUi", "asset", "No UI layout", {".ui.json"}},
       {"ParticleEmitter2D", "asset", "No effect", {".vfx.json"}},
       {"Vfx2D", "asset", "No effect", {".vfx.json"}},
+      {"Vfx3D", "asset", "No effect", {".vfx3d.json"}},
       {"Lod3D", "mesh_1", "Keep the full mesh", {".mesh.json"}},
       {"Lod3D", "mesh_2", "Keep mesh_1", {".mesh.json"}},
       {"Decal3D", "texture", "No image", {".png", ".jpg", ".jpeg"}},

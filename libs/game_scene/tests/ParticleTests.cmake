@@ -3,3 +3,8 @@ target_link_libraries(particle_vfx_test PRIVATE BlitGameScene)
 set_target_properties(particle_vfx_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
 add_test(NAME GameScene.ParticleVfx COMMAND particle_vfx_test)
 set_tests_properties(GameScene.ParticleVfx PROPERTIES TIMEOUT 20)
+
+add_executable(vfx3d_descriptor_test vfx3d_descriptor_test.cpp)
+target_link_libraries(vfx3d_descriptor_test PRIVATE BlitGameScene Blit3D)
+set_target_properties(vfx3d_descriptor_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+add_test(NAME GameScene.Vfx3DFiles COMMAND vfx3d_descriptor_test)

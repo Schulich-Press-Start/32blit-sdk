@@ -321,14 +321,16 @@ namespace editor {
       const std::string path = "assets/vfx/fountain-pop.vfx.json";
       auto source = test.tab(path).content;
       const auto original = source;
-      VfxPreview effect(renderer, test.root);
+      const auto editor = make_vfx_editor(renderer, test.root);
+      auto &effect = *editor;
+      const std::vector<std::string> none;
       ImGuiID name = 0;
       const auto draw = [&] {
         ImGui::NewFrame();
         ImGui::Begin("effect");
-        CHECK(!effect.draw(source, {}, {}, {}, [] {}));
-        name = ImGui::GetID("Effect name");
+        CHECK(!effect.draw(source, {none, none, {}, {}, [] {}}));
         ImGui::End();
+        for(auto *window : GImGui->Windows) if(contains(window->Name, "stacked")) name = window->GetID("Name");
         ImGui::Render();
       };
       const auto type = [&](const char *text) {
@@ -352,6 +354,7 @@ namespace editor {
       };
       std::string note;
       type("Half typed");
+      // Still typing: nothing is written yet.
       CHECK(effect.pending() && contains(effect.draft(note), "\"Half typed\"") && note.empty());
       type("");
       CHECK(effect.pending() && contains(effect.draft(note), original.substr(original.find("\"layers\""), 8)) && !note.empty());

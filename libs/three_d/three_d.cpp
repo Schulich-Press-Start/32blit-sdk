@@ -611,8 +611,12 @@ struct Renderer3D::Impl {
  struct Particles {
   particle_detail::Painter painter;
   std::unique_ptr<Particle3DValue[]> values;
-  size_t count=0;
-  uint32_t pixel_limit=0;
+  std::unique_ptr<ParticleImage3DValue[]> images;
+  std::unique_ptr<ParticleMesh3DValue[]> meshes;
+  // Points to the values above.
+  ParticleList3D list;
+  // What is reserved, and the pixel limit of the last call.
+  ParticleLimits3D room;
  };
  std::unique_ptr<Particles> particles;
  // Visible instances nearest first, shared by both lanes; `item` indexes their band arrays.
@@ -1769,7 +1773,7 @@ void Renderer3D::clear() noexcept {
  if(impl_->meshes) for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) retire(impl_->meshes[i]);
  if(impl_->textures) for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) retire(impl_->textures[i]);
  if(impl_->atmosphere) {impl_->forget_sky_picture();impl_->forget_cloud_shape();}
- if(impl_->particles) impl_->particles->count=0;
+ if(auto* particles=impl_->particles.get()) particles->list.particle_count=particles->list.image_count=particles->list.mesh_count=0;
  impl_->resource_bytes=0;
 }
 bool Renderer3D::render(blit::Surface& destination,Error3D& error) {
@@ -1893,8 +1897,8 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  if(auto* particles=impl_->particles.get()) {
   const int scale=output_scale();
   // set_camera() accepted this camera, so it can be used.
-  particles->painter.prepare(particles->values.get(),particles->count,impl_->camera,
-   {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->pixel_limit,
+  particles->painter.prepare(particles->list,impl_->camera,
+   {render_width(),render_height(),screen_width()/scale,screen_height()/scale},particle_detail::RedEnd::High,particles->room.pixels,
    fog?&impl_->atmosphere->fog:nullptr);
  }
  impl_->frame={&destination,count,caster_count,billboard_count,alpha_count};
@@ -1949,36 +1953,79 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 }
 bool Renderer3D::prepare_particles(const ParticleLimits3D& limits,Error3D& error) {
  error=Error3D::None;
- if(limits.particles>particle_detail::most_particles) return fail(error,Error3D::InvalidConfig);
+ if(limits.particles>particle_detail::most_particles||limits.images>1024||limits.meshes>1024||limits.mesh_triangles>4096) return fail(error,Error3D::InvalidConfig);
  if(!impl_->particles) {
   impl_->particles.reset(new(std::nothrow) Impl::Particles);
   if(!impl_->particles) return fail(error,Error3D::OutOfMemory);
+  impl_->particles->room.particles=0;
  }
  auto& particles=*impl_->particles;
- if(!particles.values||limits.particles>particles.painter.capacity()) {
-  std::unique_ptr<Particle3DValue[]> values(new(std::nothrow) Particle3DValue[std::max<size_t>(limits.particles,1)]);
-  if(!values||!particles.painter.reserve(limits.particles)) return fail(error,Error3D::OutOfMemory);
-  std::copy_n(particles.values.get(),particles.count,values.get());
-  particles.values=std::move(values);
- }
- particles.pixel_limit=limits.pixels;
+ const auto grow=[](auto& values,auto& room,auto wanted,size_t used) {
+  if(wanted<=room) return true;
+  using Value=std::remove_reference_t<decltype(values[0])>;
+  std::unique_ptr<Value[]> larger(new(std::nothrow) Value[wanted]);
+  if(!larger) return false;
+  if(used) std::copy_n(values.get(),used,larger.get());
+  values=std::move(larger);room=wanted;return true;
+ };
+ auto& list=particles.list;auto& room=particles.room;
+ if(!particles.painter.reserve(limits.particles,limits.images,limits.meshes,limits.mesh_triangles)||
+    !grow(particles.values,room.particles,limits.particles,list.particle_count)||!grow(particles.images,room.images,limits.images,list.image_count)||
+    !grow(particles.meshes,room.meshes,limits.meshes,list.mesh_count)) return fail(error,Error3D::OutOfMemory);
+ room.mesh_triangles=std::max(room.mesh_triangles,limits.mesh_triangles);
+ list.particles=particles.values.get();list.images=particles.images.get();list.meshes=particles.meshes.get();
+ room.pixels=limits.pixels;
  return true;
 }
 bool Renderer3D::set_particles(const Particle3DValue* values,size_t count,Error3D& error) {
+ ParticleList3D list;list.particles=values;list.particle_count=count;
+ return set_particles(list,error);
+}
+bool Renderer3D::set_particles(const ParticleList3D& list,Error3D& error) {
  error=Error3D::None;
- if(!count) {
-  if(impl_->particles) impl_->particles->count=0;
+ if(list.empty()) {
+  if(auto* particles=impl_->particles.get()) particles->list.particle_count=particles->list.image_count=particles->list.mesh_count=0;
   return true;
  }
- if(!values) return fail(error,Error3D::InvalidHandle);
- if(!impl_->particles||count>impl_->particles->painter.capacity()) return fail(error,Error3D::CapacityExceeded);
- for(size_t i=0;i<count;++i) {
-  const auto& value=values[i];
-  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||value.shape>ParticleShape3D::Spark)
+ if((list.particle_count&&!list.particles)||(list.image_count&&!list.images)||(list.mesh_count&&!list.meshes)) return fail(error,Error3D::InvalidHandle);
+ auto* particles=impl_->particles.get();
+ if(!particles||list.particle_count>particles->room.particles||list.image_count>particles->room.images||list.mesh_count>particles->room.meshes)
+  return fail(error,Error3D::CapacityExceeded);
+ for(size_t i=0;i<list.particle_count;++i) {
+  const auto& value=list.particles[i];
+  if(!bounded(value.position)||!vec3d_finite(value.streak)||!(value.radius>=0&&value.radius<=1000000)||!(value.closer>=1&&value.closer<=1000)||value.shape>ParticleShape3D::Spark)
    return fail(error,Error3D::InvalidTransform);
  }
- std::copy_n(values,count,impl_->particles->values.get());
- impl_->particles->count=count;
+ const auto side=[](unsigned size) { return size&&size<=2048&&!(size&(size-1)); };
+ const auto scrolls=[](float u,float v) { return std::fabs(u)<=1000000&&std::fabs(v)<=1000000; };
+ for(size_t i=0;i<list.image_count;++i) {
+  const auto& value=list.images[i];const auto& picture=value.picture;
+  if(!bounded(value.position)||!bounded(value.axis)||!bounded(value.right)||!(value.half_width>=0&&value.half_width<=1000000)||
+     !(value.half_height>=0&&value.half_height<=1000000)||!(value.closer>=1&&value.closer<=1000)||!std::isfinite(value.turn)||!scrolls(value.scroll_u,value.scroll_v)||
+     value.facing>ParticleFacing3D::Stretch) return fail(error,Error3D::InvalidTransform);
+  if(!picture.pixels||!side(picture.width)||!side(picture.height)||value.source_x+(value.source_width?value.source_width:picture.width)>picture.width||
+     value.source_y+(value.source_height?value.source_height:picture.height)>picture.height||
+     ((value.scroll_u!=0||value.scroll_v!=0)&&(value.source_width||value.source_height))) return fail(error,Error3D::InvalidTexture);
+ }
+ size_t triangles=0;
+ for(size_t i=0;i<list.mesh_count;++i) {
+  const auto& value=list.meshes[i];const auto& picture=value.picture;
+  if(!affine3d_finite(value.pose)||!(value.closer>=1&&value.closer<=1000)||!scrolls(value.scroll_u,value.scroll_v)) return fail(error,Error3D::InvalidTransform);
+  if(!value.vertices||!value.indices||!value.index_count||value.index_count%3) return fail(error,Error3D::InvalidMesh);
+  if(picture.pixels&&(!side(picture.width)||!side(picture.height))) return fail(error,Error3D::InvalidTexture);
+  triangles+=value.index_count/3;
+ }
+ if(triangles>particles->room.mesh_triangles) return fail(error,Error3D::CapacityExceeded);
+ // Checked last: it reads every index.
+ for(size_t i=0;i<list.mesh_count;++i) {
+  const auto& value=list.meshes[i];
+  for(size_t n=0;n<value.index_count;++n) if(value.indices[n]>=value.vertex_count) return fail(error,Error3D::InvalidMesh);
+ }
+ auto& kept=particles->list;
+ kept.particle_count=list.particle_count;kept.image_count=list.image_count;kept.mesh_count=list.mesh_count;
+ if(list.particle_count) std::copy_n(list.particles,list.particle_count,particles->values.get());
+ if(list.image_count) std::copy_n(list.images,list.image_count,particles->images.get());
+ if(list.mesh_count) std::copy_n(list.meshes,list.mesh_count,particles->meshes.get());
  return true;
 }
 int Renderer3D::lanes() noexcept { return BLIT3D_RENDER_THREADS; }
@@ -2018,7 +2065,7 @@ Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;result.reused_bands=impl_->last_reused_bands;
  if(impl_->particles) {
   const auto& drawn=impl_->particles->painter.summary();
-  result.particles=drawn.drawn;result.shrunk_particles=drawn.shrunk;result.particle_pixels=drawn.pixels;
+  result.particles=drawn.drawn;result.shrunk_particles=drawn.shrunk;result.particle_pixels=drawn.pixels;result.particle_images=drawn.groups;result.particle_image_pixels=drawn.image_pixels;
  }
  for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) ++result.meshes;
  for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) ++result.textures;

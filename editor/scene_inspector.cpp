@@ -263,6 +263,8 @@ namespace editor {
       const auto *type = scene_.type(id);
       const std::string_view name = type->name;
       if(inherited[id] || authored[id] || name == "Name") continue;
+      // Effect files do everything it does; it stays for scenes that have it.
+      if(name == "ParticleEmitter3D") continue;
       const char *help = component_help(name);
       if(!matches_filter(name, component_filter_) && !(help && matches_filter(help, component_filter_))) continue;
       const bool for_3d = name == "ScreenUi" ? three_d() : name.size() > 2 && name.substr(name.size() - 2) == "3D";
@@ -379,6 +381,11 @@ namespace editor {
       if(draw_component_need(index,type->name)) {ImGui::TreePop();ImGui::PopID();return;}
       if(draw_collision_tools(root,index,*type)) {ImGui::TreePop();ImGui::PopID();return;}
 #ifndef __EMSCRIPTEN__
+      if(type_name=="ParticleEmitter3D" && editable && authored[id] && !inherited[id] && !entity.prefab) {
+        const bool make=ImGui::Button("Make an effect file");
+        item_tooltip("Saves this effect as a .vfx3d.json file and plays that here. In the VFX panel you can then change everything about it.");
+        if(make) {ImGui::TreePop();ImGui::PopID();make_effect_file(root,documents,index);return;}
+      }
       if(native_editor) {
         const float scroll_y=ImGui::GetScrollY();
         const bool attempted=draw_three_d_inspector(root,index,id);

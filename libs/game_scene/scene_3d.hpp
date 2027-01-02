@@ -5,6 +5,7 @@
 #include "../three_d/three_d.hpp"
 #include "../three_d/environment_3d.hpp"
 #include "../three_d/affine_3d.hpp"
+#include "../three_d/particle_list_3d.hpp"
 #include "../three_d/physics_3d.hpp"
 #include "../three_d/ragdoll_3d.hpp"
 #include "../three_d/skeleton_3d.hpp"
@@ -49,9 +50,9 @@ namespace sdk {
     /// @brief Most characters that may be ragdolls at once. Their storage, about 11 KB each, is
     /// reserved with the scene and never exceeds one per Animator3D; 0 reserves nothing.
     uint16_t max_ragdolls = 4;
-    /// @brief Most particles all ParticleEmitter3D components of one scene may have alive together. Each
-    /// component reserves what its settings can need when the scene loads; a scene that needs more is
-    /// refused then. A scene without the component reserves nothing.
+    /// @brief Most particles all effects of one scene may have alive together: every Vfx3D, counting its
+    /// copies, and every ParticleEmitter3D. Each reserves what it can need when the scene loads; a scene that
+    /// needs more is refused then. A scene without effects reserves nothing. At most 4096.
     uint16_t max_particles = 512;
     /// @brief Copy horizontal bands of the picture that did not change since the last frame instead
     /// of drawing them again. For scenes with a still camera: menus over 3D, dialogue, fixed views
@@ -93,7 +94,9 @@ namespace sdk {
     /// @brief Ragdolls the last update() still had to move. One that has come to rest is not counted
     /// and costs nothing.
     uint32_t moving_ragdolls = 0;
-    /// @brief Live particles of every ParticleEmitter3D. `session` tells how many were drawn.
+    /// @brief See-through triangles of effect meshes in the last rendered frame.
+    size_t effect_triangles = 0;
+    /// @brief Live particles of every Vfx3D and ParticleEmitter3D. `session` tells how many were drawn.
     uint32_t particles = 0;
     /// @brief Particles that were not born because an emitter's pool was full, since each emitter last
     /// started. Anything but 0 means an effect is played faster, or turned up further, than the room
@@ -191,6 +194,13 @@ namespace sdk {
     /// @brief true when the overlap began, false when it ended. A volume that keeps overlapping
     /// an entity reports nothing until it changes, which is what makes the pass free.
     bool entered=true;
+  };
+  /// @brief One play of an effect file, from Scene3D::play_effect(). It stays harmless after the play has ended.
+  struct EffectPlay3D {
+    /// @brief Number of the play; 0 for none.
+    uint32_t id = 0;
+    /// @brief true when the effect was started.
+    explicit operator bool() const noexcept { return id != 0; }
   };
   /// @brief What a character's clips are doing, from Scene3D::animation_state().
   struct AnimationState3D {
@@ -304,11 +314,36 @@ namespace sdk {
     SceneView3D() noexcept { for(auto &spot : spots) spot.intensity = 0; }
   };
 
+  /// @brief What the effects of one frame draw over its meshes. The vectors keep their capacity. Images and
+  /// meshes point into the active scene: use them before the next load.
+  struct ParticleFrame3D {
+    /// @brief Particles to draw.
+    std::vector<Particle3DValue> particles;
+    /// @brief See-through pictures to draw.
+    std::vector<ParticleImage3DValue> particle_images;
+    /// @brief See-through meshes to draw.
+    std::vector<ParticleMesh3DValue> particle_meshes;
+    /// @brief All of them, for Renderer3D::set_particles().
+    /// @return The list, which points into this frame.
+    ParticleList3D particle_list() const noexcept {
+      return {particles.data(), particles.size(), particle_images.data(), particle_images.size(), particle_meshes.data(), particle_meshes.size()};
+    }
+    /// @brief Remove everything and keep the memory.
+    void clear_particles() noexcept { particles.clear(); particle_images.clear(); particle_meshes.clear(); }
+    /// @brief Exchange the contents of two frames.
+    /// @param other The other frame.
+    void swap_particles(ParticleFrame3D &other) noexcept {
+      particles.swap(other.particles);
+      particle_images.swap(other.particle_images);
+      particle_meshes.swap(other.particle_meshes);
+    }
+  };
+
   /// @brief One Scene3D frame split into plain values: Scene3D::record() fills it on the thread
   /// that runs the simulation and Scene3D::execute() renders it, possibly on another thread.
   /// Renderer handles in it stay valid while Scene3D::epoch() equals `epoch`. The vectors keep
   /// their capacity between records, so reserve them once and recording does not allocate.
-  struct ScenePacket3D : SceneView3D {
+  struct ScenePacket3D : SceneView3D, ParticleFrame3D {
     /// @brief A mesh instance and the values render() would give it.
     struct Instance {
       /// @brief The renderer instance.
@@ -365,8 +400,6 @@ namespace sdk {
     std::vector<Instance> instances;
     /// @brief Billboards to draw.
     std::vector<Billboard> billboards;
-    /// @brief Particles to draw.
-    std::vector<Particle3DValue> particles;
     /// @brief Dynamic billboards the caller draws itself.
     std::vector<Overlay> overlays;
     /// @brief Round shadows, already placed on the ground.
@@ -630,6 +663,38 @@ namespace sdk {
     /// @param entity A live entity with ParticleEmitter3D in the active scene.
     /// @return false when the entity has no prepared emitter.
     bool burst_particles(Entity entity) noexcept;
+    /// @brief Play an entity's effect file once more from the beginning, at the entity, and let it follow the
+    /// entity. Nothing is allocated. With more `copies` in its Vfx3D, earlier plays go on beside it; otherwise, and
+    /// when all copies play, the oldest one starts again. A looping effect plays until stop_effect(). For an effect
+    /// that only plays when asked, save the scene with `playing` off.
+    /// @param effect A live entity with a Vfx3D that has an asset.
+    /// @return The play, or an empty one when the entity has no prepared effect.
+    EffectPlay3D play_effect(Entity effect) noexcept;
+    /// @brief The same at a fixed place, for example where a shot landed.
+    /// @param effect As above. It may be anywhere.
+    /// @param position Where to play it in the world.
+    /// @param up The direction the effect's y axis points: for a hit, away from the wall. Need not be normalised.
+    /// @return As above; empty also for a position or direction that is not finite.
+    EffectPlay3D play_effect_at(Entity effect, Vec3D position, Vec3D up = {0, 1, 0}) noexcept;
+    /// @brief The same on another entity, which it follows.
+    /// @param effect As above.
+    /// @param target A live entity of the scene with a Transform3D.
+    /// @return As above; empty also without the target.
+    EffectPlay3D play_effect_on(Entity effect, Entity target) noexcept;
+    /// @brief End one play.
+    /// @param play What a play_effect function returned.
+    /// @param at_once true removes it now; false lets flying particles finish and fades the rest out quickly.
+    /// @return false when it had already ended.
+    bool stop_effect(EffectPlay3D play, bool at_once = false) noexcept;
+    /// @brief Test whether a play still shows something or will.
+    /// @param play What a play_effect function returned.
+    /// @return true until it has ended.
+    bool effect_playing(EffectPlay3D play) const noexcept;
+    /// @brief Authoring-only: show one entity's effect file at a moment instead of playing it.
+    /// @param document_index Object index in the document, an entity with a Vfx3D that has an asset.
+    /// @param time_ms Time since the effect started. In a looping effect it goes on counting from round to round.
+    /// @return false for any other object, or while a game runs the scene.
+    bool preview_effect(uint32_t document_index, uint32_t time_ms) noexcept;
     /// @brief Authoring-only: play the particle effects of a scene that is not running. Effects that play
     /// once start again after a short pause. Performs no allocation.
     /// @param elapsed_ms Time since the last call in milliseconds.
@@ -707,7 +772,7 @@ namespace sdk {
     /// @return true after a successful finish().
     bool active() const noexcept;
     /// @brief Test whether the active scene draws anything.
-    /// @return true when it has meshes, ropes, billboards, a ParticleEmitter3D, Sky3D, Fog3D, Weather3D,
+    /// @return true when it has meshes, ropes, billboards, a Vfx3D, ParticleEmitter3D, Sky3D, Fog3D, Weather3D,
     /// LightBeam3D or Water3D.
     bool has_geometry() const noexcept;
     /// @brief Load a texture image into the active scene, so MeshRenderer3D::texture can switch to it
@@ -793,6 +858,11 @@ namespace sdk {
 
   private:
     friend class Reprojection3D;
+    friend class GameScene3D;
+    // The .audio.json files of the effects in the scene that prepare() just made ready.
+    std::vector<std::string> effect_audio() const;
+    // Calls play(context, audio, cue) for every sound the effects have reached since the last call.
+    void take_effect_sounds(void *context, void (*play)(void *context, const std::string &audio, const std::string &cue)) noexcept;
     // pick(), or what a pointer reaches: that passes through beams.
     bool pick_surface(const Camera3DValue &, float x, float y, uint16_t width, uint16_t height, bool beams, ScenePick3D &,
                       Error3D &) const noexcept;
@@ -806,9 +876,9 @@ namespace sdk {
     // Draws the layers on the 3D picture in place, then enlarges it to the screen.
     bool present_view(blit::Surface &view, blit::Surface &screen, const detail::ScreenLayers3D &, Error3D &, Renderer3D *lanes = nullptr);
     // The particles a raw render_frame() left out of its picture.
-    const std::vector<Particle3DValue> &frame_particles() const noexcept;
+    ParticleList3D frame_particles() const noexcept;
     // Draws particles over a picture. Presenting thread only.
-    void present_particles(const std::vector<Particle3DValue> &, const Camera3DValue &, const ParticlePicture3D &) noexcept;
+    void present_particles(const ParticleList3D &, const Camera3DValue &, const ParticlePicture3D &) noexcept;
     // Rain or snow over a whole picture, tested against its depth plus `key_offset`. Presenting thread only.
     void present_weather(const Weather3DValue &, const Camera3DValue &, const effects::Band &, uint16_t key_offset) noexcept;
     bool preload_sky_image(std::string_view picture, bool clouds, SceneError &error);

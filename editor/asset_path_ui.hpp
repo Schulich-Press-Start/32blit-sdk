@@ -145,6 +145,9 @@ struct NewFileDialog {
     open_ = true;
   }
 
+  /// @brief Keeps an open dialog as it is after request() suggested another name for it.
+  void keep_open() { open_ = false; }
+
   /// @brief Checks the typed path and prepares its folder.
   /// @param root Project root; unused by a NewFolder dialog.
   /// @param relative Receives the project-relative path including the suffix; for a NewFolder dialog, the new

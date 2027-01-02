@@ -176,6 +176,9 @@ namespace editor {
          [&] {if(ImGui::Selectable("Import a model...")) {documents.request_import_model();done=true;}},
          [&](const std::string &file) {place_three_d(project,Placement3D::Mesh,file);});
     list("Add sprite...",documents.sprite_stems(),"No sprites in this project.",new_sprite,[&](const std::string &file) {place_three_d(project,Placement3D::Sprite,file);});
+    list("Add effect...",documents.files_ending({".vfx3d.json"}),"No 3D effects in this project.",
+         [&] {if(ImGui::Selectable("Create a 3D effect...")) {documents.request_new_vfx(true);done=true;}},
+         [&](const std::string &file) {place_three_d(project,Placement3D::Effect,file);});
     list("Add UI in the world...",layouts,"No UI layouts in this project.",new_ui,[&](const std::string &file) {place_three_d(project,Placement3D::WorldUi,file);});
     list("Add full-screen UI...",layouts,"No UI layouts in this project.",new_ui,[&](const std::string &file) {place_three_d(project,Placement3D::ScreenUi,file);});
     item_tooltip("A menu that covers the game screen. While it is open, the game is dimmed and paused.\nUncheck visible to keep it closed until your code opens it.");

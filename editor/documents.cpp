@@ -14,6 +14,7 @@
 #endif
 #include "../libs/world/audio_descriptor.hpp"
 #include "../libs/game_scene/vfx_descriptor.hpp"
+#include "vfx3d_starts.hpp"
 #include "font_path.hpp"
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -380,7 +381,7 @@ namespace editor {
       tab.modified = false;
       tab.save_error.clear();
 #ifndef __EMSCRIPTEN__
-      if(is_three_d_descriptor(relative)) three_d_refresh_ = true;
+      if(is_three_d_descriptor(relative) || is_vfx3d_descriptor(tab.path)) three_d_refresh_ = true;
 #endif
       return true;
     } catch(const std::exception &error) {
@@ -408,7 +409,7 @@ namespace editor {
     }
     error_.clear();
     const auto panel = kind == FileKind::Png ? Images : kind == FileKind::Font ? Fonts : is_ui_layout(key) ? UI :
-      is_audio_descriptor(key) ? Audio : is_vfx_descriptor(key) ? Vfx : is_input_bindings(key) ? Input : Text;
+      is_audio_descriptor(key) ? Audio : is_vfx_descriptor(key) || is_vfx3d_descriptor(key) ? Vfx : is_input_bindings(key) ? Input : Text;
     const auto select = [&] {
       panels_[panel].active = key;
       panels_[panel].select = true;
@@ -435,7 +436,13 @@ namespace editor {
       if(panel == UI) tab.ui.emplace();
       else if(panel == Audio) tab.audio.emplace();
       else if(panel == Input) tab.input.emplace();
-      else if(panel == Vfx) tab.vfx.emplace(renderer_, root_);
+      else if(is_vfx_descriptor(key)) {
+        tab.vfx = make_vfx_editor(renderer_, root_);
+        tab.label = "2D: " + tab.label;
+      } else if(is_vfx3d_descriptor(key)) {
+        tab.vfx = make_vfx3d_editor(root_, key, draw_effect_3d_);
+        tab.label = "3D: " + tab.label;
+      }
       #ifndef __EMSCRIPTEN__
       else if(path.extension() == ".json" && path.stem().extension() == ".material") tab.material.emplace();
       #endif
@@ -498,7 +505,11 @@ namespace editor {
     const std::function<std::string(const std::string &)> audition;
 #endif
     const auto new_sprite_layer = [&] { vfx_sprite_request_ = tab.path; };
-    if(tab.vfx->draw(tab.content, sprite_stems_, audio_paths_, audition, new_sprite_layer)) {
+    const auto files = [this](const char *suffix) {
+      refresh_files(true);
+      return files_ending({suffix});
+    };
+    if(tab.vfx->draw(tab.content, {sprite_stems_, audio_paths_, files, audition, new_sprite_layer})) {
       tab.content_changed();
       tab.update_cursor(tab.cursor);
     }
@@ -830,6 +841,7 @@ namespace editor {
       if(tab.open) return false;
 #ifndef __EMSCRIPTEN__
       if(playing_tab_ == tab.path) stop_audio();
+      if(close_effect_3d_ && is_vfx3d_descriptor(tab.path)) close_effect_3d_(tab.path);
 #endif
       auto &state = panels_[tab.panel];
       if(tab.path == state.active) state = {};
@@ -865,12 +877,109 @@ namespace editor {
     }
   }
 
+  void Documents::request_new_vfx(std::optional<bool> three_d) {
+    new_vfx_3d_ = three_d ? *three_d : scene_is_3d_ && scene_is_3d_();
+    new_vfx_start_ = 0;
+    new_vfx_source_.clear();
+    suggest_new_vfx();
+  }
+
+  // Names the new effect after its starting point. A name the user typed stays.
+  void Documents::suggest_new_vfx() {
+    std::string stem = "effect";
+    const auto &starts = effect_starts3d();
+    if(new_vfx_3d_ && !new_vfx_source_.empty()) stem = fs::u8path(new_vfx_source_).stem().stem().u8string();
+    else if(new_vfx_3d_ && new_vfx_start_ > 0 && new_vfx_start_ < starts.size()) {
+      stem = starts[new_vfx_start_].name;
+      for(auto &c : stem) c = c == ' ' ? '-' : char(std::tolower(static_cast<unsigned char>(c)));
+    }
+    new_vfx_.stem = stem;
+    new_vfx_.suffix = new_vfx_3d_ ? ".vfx3d.json" : ".vfx.json";
+    new_vfx_.request(root_);
+    new_vfx_suggested_ = new_vfx_.path;
+  }
+
+  bool Documents::draw_new_vfx_choices() {
+    bool again = false;
+    const int before = new_vfx_3d_;
+    int kind = before;
+    ImGui::TextUnformatted("What kind of scene is it for?");
+    ImGui::RadioButton("3D", &kind, 1);
+    ImGui::SameLine(ImGui::GetFontSize() * 4);
+    wrapped_hint("Particles, pictures, meshes and light in metres.");
+    ImGui::RadioButton("2D", &kind, 0);
+    ImGui::SameLine(ImGui::GetFontSize() * 4);
+    wrapped_hint("Sprites and discs in pixels.");
+    again = kind != before;
+    new_vfx_3d_ = kind != 0;
+    if(new_vfx_3d_) {
+      ImGui::Spacing();
+      ImGui::TextUnformatted("Start from");
+      const auto &starts = effect_starts3d();
+      const auto effects_2d = files_ending({".vfx.json"});
+      const float row = ImGui::GetTextLineHeightWithSpacing();
+      // The usual highlight has nearly the colour of the box.
+      ImGui::PushStyleColor(ImGuiCol_Header, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+      if(ImGui::BeginListBox("##starting points", {-FLT_MIN, row * 9})) {
+        for(size_t i = 0; i < starts.size(); ++i) {
+          const bool chosen = new_vfx_source_.empty() && i == new_vfx_start_;
+          if(ImGui::Selectable(starts[i].name, chosen)) {
+            again = again || !chosen;
+            new_vfx_start_ = i;
+            new_vfx_source_.clear();
+          }
+          item_tooltip("%s", starts[i].hint);
+        }
+        if(!effects_2d.empty()) {
+          ImGui::SeparatorText("A 2D effect of this project");
+          for(const auto &path : effects_2d) if(ImGui::Selectable(path.c_str(), path == new_vfx_source_)) {
+            again = again || path != new_vfx_source_;
+            new_vfx_source_ = path;
+          }
+        }
+        ImGui::EndListBox();
+      }
+      ImGui::PopStyleColor();
+      if(!new_vfx_source_.empty()) {
+        ImGui::TextUnformatted("Pixels per metre");
+        ImGui::SameLine();
+        numeric_edit<float>("##pixels per metre", sdk::FieldType::Float, new_vfx_pixels_, new_vfx_pixels_, ImGui::GetFontSize() * 7, 1, 1, 1000);
+        wrapped_hint("Makes a new file. Pictures, particles, colours and sounds carry over, up to eight layers. Bouncing becomes resting on the ground. The 2D effect stays as it is.");
+      } else wrapped_hint("%s", starts[new_vfx_start_].hint);
+    }
+    ImGui::Spacing();
+    if(again) {
+      // Only the suggestion follows the choice.
+      const auto typed = new_vfx_.path != new_vfx_suggested_ ? std::optional<std::string>(new_vfx_.path) : std::nullopt;
+      suggest_new_vfx();
+      new_vfx_.keep_open();
+      if(typed) new_vfx_.path = *typed;
+    }
+    return true;
+  }
+
   void Documents::draw_new_vfx() {
-    new_vfx_.draw(root_, [] { return true; }, [&](const fs::path &destination, const std::string &key) {
-      if(!is_vfx_project_path(key)) throw std::runtime_error("Use a project-relative .vfx.json path.");
-      sdk::detail::VfxDescriptor effect;
-      effect.name = "Effect";
-      const auto source = sdk::detail::write_vfx_descriptor(effect).dump(2) + '\n';
+    new_vfx_.draw(root_, [this] { return draw_new_vfx_choices(); }, [&](const fs::path &destination, const std::string &key) {
+      std::string source;
+      if(new_vfx_3d_) {
+        if(!sdk::detail::is_vfx3d_path(key)) throw std::runtime_error("Use a project-relative .vfx3d.json path.");
+        sdk::detail::Vfx3DDescriptor effect;
+        if(new_vfx_source_.empty()) effect = make_effect_start3d(new_vfx_start_);
+        else {
+          const auto flat = sdk::detail::read_vfx_descriptor(nlohmann::json::parse(read_effect_file(root_, new_vfx_source_)));
+          effect = make_effect_from_2d(flat, new_vfx_pixels_, [&](const std::string &stem) {
+            const auto sprite = nlohmann::json::parse(read_effect_file(root_, stem + ".sprite.json"));
+            return std::pair<float, float>(sprite.at("frame_width").get<float>(), sprite.at("frame_height").get<float>());
+          });
+        }
+        add_effect_start_files(root_, effect_start_files3d(effect));
+        source = sdk::detail::write_vfx3d_descriptor(effect).dump(2) + '\n';
+      } else {
+        if(!is_vfx_project_path(key)) throw std::runtime_error("Use a project-relative .vfx.json path.");
+        sdk::detail::VfxDescriptor effect;
+        effect.name = "Effect";
+        source = sdk::detail::write_vfx_descriptor(effect).dump(2) + '\n';
+      }
       write_new_file(destination, source.data(), source.size());
       refresh_files();
       if(!open(key)) throw std::runtime_error("The effect was created; open it from Project Files.");

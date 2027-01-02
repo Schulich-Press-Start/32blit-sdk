@@ -1,6 +1,7 @@
 #pragma once
 #include "affine_3d.hpp"
 #include "environment_3d.hpp"
+#include "particle_list_3d.hpp"
 #include "particle_settings_3d.hpp"
 #include <engine/particle_core.hpp>
 
@@ -33,6 +34,18 @@
 
 namespace sdk {
 
+/// @brief Where the particles of a layer are born, on the emitter's own axes.
+enum class ParticleSpawn3D : uint8_t {
+  /// @brief Anywhere in a flat disc of `radius`. A radius of 0 is a point.
+  Disc = 0,
+  /// @brief On the edge of that disc.
+  Ring = 1,
+  /// @brief Anywhere in a box of `box`.
+  Box = 2,
+  /// @brief Anywhere in a ball of `radius`.
+  Sphere = 3
+};
+
 /// @brief One kind of particle in a recipe. Distances are in world units and times in milliseconds.
 struct ParticleLayer3D {
   /// @brief What each particle looks like.
@@ -43,9 +56,10 @@ struct ParticleLayer3D {
   uint32_t burst_every_ms = 0;
   /// @brief Particles born per second in between, 0 to 1000.
   float rate = 0;
-  /// @brief Particles start inside a disc of this radius, flat on the emitter's x and z axes.
+  /// @brief Size of the disc, ring or ball particles start in; see `spawn`. Discs and rings lie flat on the
+  /// emitter's x and z axes.
   float radius = 0;
-  /// @brief Particles fly along the emitter's y axis, up to this many degrees to the side; 180 is every way.
+  /// @brief Particles fly along `direction`, up to this many degrees to the side; 180 is every way.
   float spread = 15;
   /// @brief How long each particle lives, 1 to 60000.
   blit::ParticleRange life_ms{500, 1000};
@@ -74,6 +88,33 @@ struct ParticleLayer3D {
   uint32_t stop_count = 0;
   /// @brief Colours in between, in increasing `at` order.
   blit::ParticleColorStop stops[3];
+  /// @brief Where particles are born.
+  ParticleSpawn3D spawn = ParticleSpawn3D::Disc;
+  /// @brief Half the size of a Box along each axis of the emitter.
+  Vec3D box{};
+  /// @brief Which way particles fly, on the emitter's axes. Its length does not matter.
+  Vec3D direction{0, 1, 0};
+  /// @brief Fly away from the middle of the spawn shape instead. One born in the middle uses `direction`.
+  bool outward = false;
+  /// @brief Steady sideways acceleration along world x, in units per second squared.
+  float push_x = 0;
+  /// @brief Steady sideways acceleration along world z, in units per second squared.
+  float push_z = 0;
+  /// @brief Radius halfway through life, as a multiple of the radius at birth; below 0 the radius changes
+  /// evenly from birth to end.
+  float middle_size = -1;
+  /// @brief Angle at birth in degrees, for pictures and meshes.
+  blit::ParticleRange rotation{0, 0};
+  /// @brief Turning speed in degrees per second, for pictures and meshes.
+  blit::ParticleRange spin{0, 0};
+  /// @brief Swing this far to each side while flying, like a falling leaf.
+  float sway = 0;
+  /// @brief Time of one swing there and back, 1 to 60000.
+  float sway_ms = 1500;
+  /// @brief Come to rest where the particle falls to the height of the emitter.
+  bool land = false;
+  /// @brief Move with the emitter. Otherwise flying particles stay where they are in the world.
+  bool follow = false;
 };
 
 /// @brief Most layers in a recipe.
@@ -91,6 +132,22 @@ struct ParticleRecipe3D {
   bool loop = true;
   /// @brief Without `loop`, how long particles are born for, in milliseconds.
   uint32_t duration_ms = 500;
+};
+
+/// @brief One live particle with everything a picture or a mesh needs; see ParticleEffect3D::particle().
+struct ParticleState3D {
+  /// @brief Position, size, colour, opacity and glow, as write() gives them.
+  Particle3DValue value{};
+  /// @brief Speed and direction in the world, in units per second.
+  Vec3D velocity{};
+  /// @brief How far it has turned, in degrees.
+  float turn = 0;
+  /// @brief The axis a mesh tumbles about, of length 1. Each particle has its own.
+  Vec3D tumble{0, 1, 0};
+  /// @brief Time since birth in milliseconds.
+  uint32_t age_ms = 0;
+  /// @brief The recipe layer it belongs to.
+  uint8_t layer = 0;
 };
 
 /// @brief A finished picture and the depth it was drawn with.
@@ -117,12 +174,12 @@ struct ParticlePicture3D {
   Fog3DValue fog{};
 };
 
-BLIT3D_VARIANT_BEGIN
 /// @brief Turn settings into a recipe, which you can change further before preparing it.
 /// @param settings A preset and its adjustments. Values out of range are clamped.
 /// @return The recipe.
 ParticleRecipe3D particle_recipe3d(const ParticleSettings3D &settings) noexcept;
 
+BLIT3D_VARIANT_BEGIN
 /// @brief Check that a recipe's values are finite and in range.
 /// @param recipe The recipe.
 /// @return true when it can be played.
@@ -159,6 +216,10 @@ public:
   /// @brief Move the emitter. Particles that are already flying stay where they are in the world.
   /// @param pose The new pose.
   void set_pose(const Affine3D &pose) noexcept { pose_ = pose; }
+  /// @brief Make the whole effect larger or smaller without a new recipe. Flying particles keep the size they
+  /// were born with, except in layers that follow the emitter.
+  /// @param scale Multiplies every distance; above 0.
+  void set_scale(float scale) noexcept { scale_ = scale; }
   /// @brief Play the effect once now. A looping effect adds its burst and carries on; one that plays once
   /// starts again and keeps the particles still flying. Needs start() first.
   void burst() noexcept;
@@ -188,11 +249,26 @@ public:
   /// @param capacity Entries `output` holds.
   /// @return How many were written.
   size_t write(Particle3DValue *output, size_t capacity) const noexcept;
+  /// @brief Work out one live particle at the time of the last update().
+  /// @param index From 0, the oldest, to active_count() - 1.
+  /// @return The particle.
+  ParticleState3D particle(size_t index) const noexcept { return particle(index, pose_); }
+  /// @brief The same with another place for the emitter, for a picture drawn between two updates. Only layers
+  /// that follow the emitter use it.
+  /// @param index As above.
+  /// @param pose Where the emitter is drawn.
+  /// @return The particle.
+  ParticleState3D particle(size_t index, const Affine3D &pose) const noexcept;
 
 private:
   struct State {
+    // In the world, or on the emitter's axes when the layer follows it.
     Vec3D origin, velocity;
-    float size = 0;
+    float size = 0, rotation = 0, spin = 0, scale = 1;
+    // Age at which it lies still.
+    uint32_t land_us = UINT32_MAX;
+    // Random bits for its tumbling axis and where its swing starts.
+    uint32_t look = 0;
     blit::particle_core::Life life;
     uint8_t layer = 0, variant = 0;
   };
@@ -211,6 +287,7 @@ private:
   std::vector<State> pool_;
   LayerClock clocks_[max_particle_layers3d];
   Affine3D pose_{};
+  float scale_ = 1;
   size_t count_ = 0;
   uint64_t elapsed_us_ = 0, end_us_ = 0, next_expiry_us_ = UINT64_MAX;
   uint32_t previous_ = 0, dropped_ = 0;
@@ -222,7 +299,9 @@ private:
 /// particles together with alpha billboards.
 class ParticlePainter3D {
 public:
+  /// @brief Create a painter without memory; call prepare() before draw().
   ParticlePainter3D();
+  /// @brief Free what prepare() allocated.
   ~ParticlePainter3D();
   ParticlePainter3D(const ParticlePainter3D &) = delete;
   ParticlePainter3D &operator=(const ParticlePainter3D &) = delete;
@@ -236,6 +315,11 @@ public:
   /// @param particles The particles.
   /// @param count How many; those beyond the reserved number are left out.
   void draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const Particle3DValue *particles, size_t count) noexcept;
+  /// @brief Draw particles, see-through pictures and meshes in the same way.
+  /// @param picture The picture and its depth.
+  /// @param camera The camera of the whole picture.
+  /// @param list What to draw: values Renderer3D::set_particles() accepts.
+  void draw(const ParticlePicture3D &picture, const Camera3DValue &camera, const ParticleList3D &list) noexcept;
 
 private:
   struct Impl;
