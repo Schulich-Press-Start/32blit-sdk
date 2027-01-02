@@ -1,3 +1,4 @@
+#include "first_person_controls.hpp"
 #include "font_asset.hpp"
 #include "scene_3d_game.hpp"
 #include "scene.hpp"
@@ -29,6 +30,12 @@ constexpr float wreck_seconds = 5;
 sdk::GameScene game;
 sdk::GameScene3D *view = nullptr;
 sdk::Reprojection3D *frames = nullptr;
+// Both outlive a restart, so the chosen layout stays.
+fps::Controls controls;
+fps::InputReader input;
+// A short message after a change of the buttons or of the frame mode.
+const char *note = nullptr;
+uint32_t note_until = 0;
 // Drawn for the doubled screen; the SDK's smaller font fits the 320x240 one.
 sdk::FontAsset hud_font;
 
@@ -298,12 +305,10 @@ void advance_warden(float dt, Vec3D eye) {
   }
 }
 
-void gameplay(float dt) {
+void gameplay(const fps::Output &pad, float dt) {
   auto &rig = component<sdk::CameraRig3D>(run.camera);
-  const auto pad = blit::held_dpad();
-  const bool strafe = blit::button_held(blit::Button::B);
-  rig.yaw -= strafe ? 0.f : float(pad.x) * 145.f * dt;
-  rig.pitch += float(int(blit::button_held(blit::Button::X)) - int(blit::button_held(blit::Button::Y))) * 95.f * dt;
+  rig.yaw -= pad.turn;
+  rig.pitch += pad.look;
   if (blit::pointer.active && run.tracked_mouse) {
     // The pointer moves in screen pixels, so a doubled screen halves the turn for each.
     rig.yaw -= (blit::pointer.position.x - run.mouse.x) * .32f / hud_scale;
@@ -314,15 +319,12 @@ void gameplay(float dt) {
   rig.yaw = std::remainder(rig.yaw, 360.f);
   rig.pitch = std::clamp(rig.pitch, rig.min_pitch, rig.max_pitch);
 
-  float step = std::abs(blit::joystick.y) > .16f ? -blit::joystick.y : -float(pad.y);
-  float slide = std::abs(blit::joystick.x) > .16f ? blit::joystick.x : (strafe ? float(pad.x) : 0.f);
-  const float norm = std::hypot(step, slide);
-  if (norm > 1.f) { step /= norm; slide /= norm; }
   const float angle = rig.yaw * radians;
   const Vec3D forward{-std::sin(angle), 0, -std::cos(angle)};
   const Vec3D right{-forward.z, 0, forward.x};
   sdk::CharacterMove3D move;
-  move.velocity = {3.85f * (forward.x*step + right.x*slide), 0, 3.85f * (forward.z*step + right.z*slide)};
+  move.velocity = {3.85f * (forward.x*pad.forward + right.x*pad.side), 0,
+                   3.85f * (forward.z*pad.forward + right.z*pad.side)};
   sdk::CharacterStep3D moved;
   scene().move_and_slide(run.player, move, dt, moved);
   const float speed = std::hypot(moved.velocity.x, moved.velocity.z);
@@ -335,7 +337,7 @@ void gameplay(float dt) {
   run.hurt = std::max(0.f, run.hurt - dt);
   run.hit = std::max(0.f, run.hit - dt);
   run.blocked = std::max(0.f, run.blocked - dt);
-  const bool firing = blit::button_held(blit::Button::A) || blit::pointer.down;
+  const bool firing = pad.fire || blit::pointer.down;
   run.heat = std::max(0.f, run.heat - dt * (run.venting ? .59f : firing ? .17f : .45f));
   if (run.venting && run.heat < .25f) run.venting = false;
   const Vec3D eye = add_scaled(position(run.player), {0, 1, 0}, rig.eye_height);
@@ -416,6 +418,11 @@ void receiver() {
   }
 }
 
+void show_note(const char *message, uint32_t time) {
+  note = message;
+  note_until = time + 2500;
+}
+
 void draw_hud() {
   if (run.hurt > 0) {
     const Pen damage(242, 64, 50, uint8_t(124.f * run.hurt / .42f));
@@ -456,8 +463,9 @@ void draw_hud() {
   text(objective, 10, height - 34, run.blocked > 0 ? orange : cyan);
   const int cells = run.hull ? run.hull : run.charge;
   for (int i = 0; i < 3; ++i) rect(i < cells ? orange : deep, 274 + i*12, height - 31, 8, 4);
-  text("D-PAD/WASD MOVE+TURN   B (X) STRAFE", 10, height - 22, quiet);
-  text("X/Y (C/V) OR MOUSE AIM   A/Z OR CLICK FIRE", 10, height - 11, quiet);
+  const bool classic = controls.layout() == fps::Layout::Classic;
+  text(classic ? "D-PAD (WASD) WALK+TURN   B (X) SIDESTEP" : "D-PAD (WASD) WALK   X B Y A (ARROWS, MOUSE) AIM", 10, height - 22, quiet);
+  text(classic ? "X Y (C V) AIM   A (Z, CLICK) FIRE   L2 (B) LAYOUT" : "R (SPACE, CLICK) FIRE   L2 (B) LAYOUT", 10, height - 11, quiet);
 
   if (run.shield == 0 || run.charge == 0) {
     rect(ink, 39, 82, 242, 76);
@@ -502,12 +510,16 @@ void update(uint32_t time) {
   }
   if (!loaded) return;
   if (blit::button_just_pressed(blit::Button::JOYSTICK)) {
-    frames->set_mode(frames->mode() == sdk::ReprojectionMode3D::Off
-                     ? sdk::ReprojectionMode3D::Overlap : sdk::ReprojectionMode3D::Off);
+    const bool overlap = frames->mode() == sdk::ReprojectionMode3D::Off;
+    frames->set_mode(overlap ? sdk::ReprojectionMode3D::Overlap : sdk::ReprojectionMode3D::Off);
+    show_note(overlap ? "FRAMES / OVERLAP" : "FRAMES / NO OVERLAP", time);
   }
   const float dt = run.previous_time ? std::min<uint32_t>(time - run.previous_time, 40) * .001f : .01f;
   run.previous_time = time;
-  if (dt > 0 && !over) gameplay(dt);
+  const auto pad = controls.update(input.read(controls.layout()), dt);
+  if (pad.layout_changed)
+    show_note(controls.layout() == fps::Layout::Classic ? "BUTTONS / CLASSIC" : "BUTTONS / FACE AIM", time);
+  if (dt > 0 && !over) gameplay(pad, dt);
   remove_wreck(dt);
   game.update(time);
 }
@@ -534,4 +546,8 @@ void render(uint32_t time) {
     && sdk::to_camera3d_value(pose, component<sdk::Camera3D>(run.camera), camera) == nullptr
     && frames->render(blit::screen, camera, {}, error);
   if (reprojected || view->render_or_report(blit::screen)) draw_hud();
+  if (note && time < note_until) {
+    rect(ink, 10, 180, 126, 14);
+    text(note, 17, 183, cyan);
+  }
 }
