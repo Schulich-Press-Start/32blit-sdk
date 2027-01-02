@@ -60,6 +60,10 @@ inline float brightness_at(const SpotLight3DValue &light, Vec3D point) noexcept 
 
 // The camera as the renderer's own view-projection matrix describes it.
 struct View {
+  // Of a flat camera: the distance at a stored depth of 0, and the change for each step. Its rays are parallel, so the
+  // steps below are distances and not slopes.
+  bool flat = false;
+  float depth_start = 0, depth_step = 0;
   Vec3D right{}, up{}, forward{};
   float offset_x = 0, offset_y = 0, offset_z = 0;
   // Slope per pixel, and pixels per unit of slope.
@@ -82,6 +86,14 @@ struct View {
     step_x = 1.0f / focal_x;
     step_y = 1.0f / focal_y;
   }
+  // The flat form: `ahead` is the unit direction of the view, and `eye` where the camera is.
+  View(const float *matrix, Vec3D ahead, Vec3D eye, float start, float step, int width, int height) noexcept : View(matrix, 0, width, height) {
+    forward = ahead;
+    offset_z = -float(vec3d_dot(ahead, eye));
+    flat = true;
+    depth_start = start;
+    depth_step = step;
+  }
   Vec3D turn(Vec3D v) const noexcept {
     return {right.x * v.x + right.y * v.y + right.z * v.z, up.x * v.x + up.y * v.y + up.z * v.z,
             forward.x * v.x + forward.y * v.y + forward.z * v.z};
@@ -96,7 +108,9 @@ struct View {
 // One light in one view. With s = 1 / stored depth and u, v the distance from the screen's centre in pixels:
 //   squared distance = s * (s * (square + u*u*square_x + v*v*square_y) - (cross + u*cross_x + v*cross_y)) + fixed
 //   distance along the axis = s * (along + u*along_x + v*along_y) - along_fixed
-// Distances are in units of the light's range.
+// Distances are in units of the light's range. For a flat camera s is the stored depth itself, and
+//   squared distance = s * (s * square - cross) + fixed + u*u*square_x + v*v*square_y - (u*cross_x + v*cross_y)
+//   distance along the axis = s * along + u*along_x + v*along_y - along_fixed
 struct Light {
   float square, cross, fixed;
   // Loaded as a pair.
@@ -121,6 +135,8 @@ struct Lights {
   Light lights[max_spot_lights3d];
   Span spans[max_spot_lights3d][Height];
   uint8_t count = 0;
+  // All of them are prepared for a flat camera.
+  bool flat = false;
 };
 
 // The corners of a shape that holds the whole lit volume, in the space of View::place(): the lamp, and two
@@ -205,7 +221,8 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
     points[count++] = {float(Width) * 0.5f + x / z * view.focal_x, float(Height) * 0.5f - y / z * view.focal_y};
   };
   for(const auto &p : shape) {
-    if(p.z >= nearest) add(p.x, p.y, p.z);
+    if(view.flat) add(p.x, p.y, 1);
+    else if(p.z >= nearest) add(p.x, p.y, p.z);
     else for(const auto &q : shape) {
       if(q.z < nearest) continue;
       const float t = (nearest - p.z) / (q.z - p.z);
@@ -231,6 +248,21 @@ bool prepare(const SpotLight3DValue &value, const View &view, float gain, Lights
   light.along_x = depth_scale * inverse * axis.x * view.step_x;
   light.along_y = depth_scale * inverse * axis.y * view.step_y;
   light.along_fixed = (lamp.x * axis.x + lamp.y * axis.y + lamp.z * axis.z) * inverse;
+  if(view.flat) {
+    const float ahead = lamp.z - view.depth_start, step = view.depth_step;
+    light.square = step * step * inverse2;
+    light.square_x = view.step_x * view.step_x * inverse2;
+    light.square_y = view.step_y * view.step_y * inverse2;
+    light.cross = 2.0f * step * ahead * inverse2;
+    light.cross_x = 2.0f * lamp.x * view.step_x * inverse2;
+    light.cross_y = 2.0f * lamp.y * view.step_y * inverse2;
+    light.fixed = (lamp.x * lamp.x + lamp.y * lamp.y + ahead * ahead) * inverse2;
+    light.along = step * axis.z * inverse;
+    light.along_x = axis.x * view.step_x * inverse;
+    light.along_y = axis.y * view.step_y * inverse;
+    light.along_fixed = (lamp.x * axis.x + lamp.y * axis.y + ahead * axis.z) * inverse;
+  }
+  result.flat = view.flat;
   const Cone edge = cone(value.angle, value.softness);
   light.edge_scale = edge.scale;
   light.edge_offset = edge.outer * edge.scale;
@@ -254,10 +286,14 @@ inline constexpr uint8_t round6_pattern[8][8] = {
   {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}, {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1},
   {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}, {0, 2, 0, 2, 0, 2, 0, 2}, {3, 1, 3, 1, 3, 1, 3, 1}};
 
-// The values of one light that stay the same along a row.
+// The values of one light that stay the same along a row. For a flat camera `square` and `along` are the parts of the
+// squared distance and of the distance along the axis that do not change with the depth.
 struct Row {
   float square, cross, along;
 };
+inline Row flat_row_of(const Light &light, float v) noexcept {
+  return {light.fixed + v * (v * light.square_y - light.cross_y), 0, v * light.along_y - light.along_fixed};
+}
 inline Row row_of(const Light &light, float v) noexcept {
   return {light.square + v * v * light.square_y, light.cross + v * light.cross_y, light.along + v * light.along_y};
 }
@@ -268,26 +304,45 @@ typename V::F32 reciprocal(typename V::F32 value) noexcept {
   return V::multiply(estimate, V::subtract(V::all(2.0f), V::multiply(value, estimate)));
 }
 
+// What Measure takes for a stored depth.
+template<class V, bool Flat>
+typename V::F32 stored_place(typename V::F32 depth) noexcept {
+  if constexpr(Flat) return depth;
+  else return reciprocal<V>(depth);
+}
+
 // Where a place is in the cone, in two numbers that change evenly from pixel to pixel on a flat surface: `edge`
 // goes from 0 at the outer cone to edge_one at the inner one and on beyond both, and `fade` from 0 at the
 // light's range to 32767 at the lamp.
 inline constexpr float edge_one = 1024.0f;
 inline constexpr int16_t rough_limit = 48;
-template<class V>
+template<class V, bool Flat>
 struct Measure {
+  // For a flat camera `cross`, `fixed` and `along_fixed` hold what changes with the depth: the light's cross, square and along.
   typename V::F32 square, cross, along, square_x, cross_x, along_x, fixed, along_fixed, edge_scale, edge_offset;
   Measure(const Light &light, const Row &row) noexcept
-    : square(V::all(row.square)), cross(V::all(row.cross)), along(V::all(row.along)), square_x(V::all(light.square_x)), cross_x(V::all(light.cross_x)),
-      along_x(V::all(light.along_x)), fixed(V::all(light.fixed)), along_fixed(V::all(light.along_fixed)),
+    : square(V::all(row.square)), cross(V::all(Flat ? light.cross : row.cross)), along(V::all(row.along)), square_x(V::all(light.square_x)), cross_x(V::all(light.cross_x)),
+      along_x(V::all(light.along_x)), fixed(V::all(Flat ? light.square : light.fixed)), along_fixed(V::all(Flat ? light.along : light.along_fixed)),
       edge_scale(V::all(light.edge_scale * edge_one)), edge_offset(V::all(light.edge_offset * edge_one)) {}
-  // Four places: `s` is one over their stored depth and `u` their distance from the screen's centre in pixels.
+  // Four places: `s` is one over their stored depth, or for a flat camera that depth, and `u` their distance from the screen's centre in pixels.
   void operator()(typename V::F32 s, typename V::F32 u, int16_t *edge, int16_t *fade) const noexcept {
-    const auto zero = V::all(0.0f);
+    if constexpr(Flat) {
+      const auto across = V::add(square, V::multiply(u, V::subtract(V::multiply(u, square_x), cross_x)));
+      const auto distance2 = V::add(V::multiply(V::subtract(V::multiply(s, fixed), cross), s), across);
+      store(distance2, V::add(V::multiply(s, along_fixed), V::add(along, V::multiply(u, along_x))), edge, fade);
+      return;
+    }
     const auto a = V::add(square, V::multiply(V::multiply(u, u), square_x));
     const auto b = V::add(cross, V::multiply(u, cross_x));
     const auto c = V::add(along, V::multiply(u, along_x));
-    const auto distance2 = V::most(V::add(V::multiply(V::subtract(V::multiply(a, s), b), s), fixed), V::all(1e-6f));
-    const auto ahead = V::most(V::subtract(V::multiply(c, s), along_fixed), zero);
+    store(V::add(V::multiply(V::subtract(V::multiply(a, s), b), s), fixed), V::subtract(V::multiply(c, s), along_fixed), edge, fade);
+  }
+
+private:
+  void store(typename V::F32 squared, typename V::F32 along_axis, int16_t *edge, int16_t *fade) const noexcept {
+    const auto zero = V::all(0.0f);
+    const auto distance2 = V::most(squared, V::all(1e-6f));
+    const auto ahead = V::most(along_axis, zero);
     const auto cosine2 = V::multiply(V::multiply(ahead, ahead), reciprocal<V>(distance2));
     const auto inside = V::most(V::subtract(V::all(1.0f), distance2), zero);
     V::store_cut(edge, V::subtract(V::multiply(cosine2, edge_scale), edge_offset));
@@ -325,7 +380,7 @@ inline constexpr int16_t eighths[lanes] = {0, 4096, 8192, 12288, 16384, 20480, 2
 inline constexpr int16_t bow[lanes] = {0, 14336, 24576, 30720, 32767, 30720, 24576, 14336};
 
 // Reads the depth of the cells [first, last) and finds the ones whose pixels lie on one flat surface.
-template<class V, int Width>
+template<class V, bool Flat, int Width>
 void examine(const uint16_t *depth, int first, int last, RowWork<Width> &work) noexcept {
   constexpr int cells = RowWork<Width>::cells;
   for(int i = first; i <= last && i < cells; ++i) work.depth[i] = depth[i * lanes];
@@ -337,7 +392,7 @@ void examine(const uint16_t *depth, int first, int last, RowWork<Width> &work) n
     const auto stored = V::load(depth + i * lanes);
     const auto begin = V::all(reinterpret_cast<const int16_t *>(work.depth + i)), end = V::all(reinterpret_cast<const int16_t *>(work.depth + i + 1));
     const auto line = V::add(begin, V::multiply_near(V::subtract(end, begin), steps));
-    const auto allowed = V::add(V::template down<7>(begin), V::all(int16_t(1)));
+    const auto allowed = Flat ? V::all(int16_t(2)) : V::add(V::template down<7>(begin), V::all(int16_t(1)));
     V::store(work.odd + i * lanes, V::either(V::both(V::above(V::distance(stored, line), allowed), one), V::both(V::zero(stored), two)));
   }
   for(int i = first; i < last; ++i) {
@@ -351,10 +406,10 @@ void examine(const uint16_t *depth, int first, int last, RowWork<Width> &work) n
 }
 
 // Measures one light at the nodes of the cells [begin, end) and notes the cells it may shine on.
-template<class V, int Width>
+template<class V, bool Flat, int Width>
 void measure_row(const Light &light, const Row &row, int begin, int end, int first, int last, uint8_t bit, RowWork<Width> &work,
                  typename RowWork<Width>::Nodes &nodes) noexcept {
-  const Measure<V> measure(light, row);
+  const Measure<V, Flat> measure(light, row);
   // One node more on each side shows how the light bends across a cell.
   const int from = std::max(begin - 1, first) & ~3, to = std::min(end + 1, last);
   const float places[4] = {0, lanes, 2 * lanes, 3 * lanes};
@@ -406,18 +461,18 @@ typename V::I16 cell_level(const typename RowWork<Width>::Nodes &nodes, int i) n
                   V::add(fade, V::multiply(V::subtract(V::all(nodes.fade + i + 2), fade), steps)));
 }
 // The same where the depth is uneven: every pixel is measured on its own, and background stays dark.
-template<class V>
+template<class V, bool Flat>
 #if defined(__GNUC__)
 __attribute__((noinline))
 #endif
 void exact_level(const Light &light, const Row &row, const uint16_t *depth, float u, int16_t *level) noexcept {
-  const Measure<V> measure(light, row);
+  const Measure<V, Flat> measure(light, row);
   uint16_t stored[lanes];
   int16_t edge[lanes], fade[lanes];
   for(int i = 0; i < lanes; ++i) stored[i] = std::max(depth[i], uint16_t(1));
   constexpr float places[4] = {0, 1, 2, 3};
   for(int i = 0; i < lanes; i += 4)
-    measure(reciprocal<V>(V::load_depth(stored + i)), V::add(V::load(places), V::all(u + float(i))), edge + i, fade + i);
+    measure(stored_place<V, Flat>(V::load_depth(stored + i)), V::add(V::load(places), V::all(u + float(i))), edge + i, fade + i);
   V::store(level, shape<V>(V::load(edge), V::load(fade)));
   for(int i = 0; i < lanes; ++i) if(!depth[i]) level[i] = 0;
 }
@@ -442,7 +497,7 @@ void brighten(uint16_t *pixels, typename V::I16 high, typename V::I16 middle, ty
 }
 
 // Finds the cells of row `y` that lights may reach, and measures the lights at their nodes. `depth` starts at the row.
-template<class V, int Width, int Height>
+template<class V, bool Flat = false, int Width, int Height>
 void begin_row(const uint16_t *depth, int y, const Lights<Width, Height> &lights, RowWork<Width> &work) noexcept {
   int first = RowWork<Width>::cells, last = 0;
   for(int i = 0; i < lights.count; ++i) {
@@ -458,34 +513,34 @@ void begin_row(const uint16_t *depth, int y, const Lights<Width, Height> &lights
   const int from = first & ~3;
   for(int i = from; i < first; ++i) work.depth[i] = 1;
   for(int i = last + 1; i < RowWork<Width>::nodes && i < last + 5; ++i) work.depth[i] = 1;
-  examine<V>(depth, first, last, work);
+  examine<V, Flat>(depth, first, last, work);
   work.flat[first] = work.flat[last + 1] = 0;
-  for(int i = from; i <= last; i += 4) V::store(work.inverse + i, reciprocal<V>(V::most(V::load_depth(work.depth + i), V::all(1.0f))));
+  for(int i = from; i <= last; i += 4) V::store(work.inverse + i, stored_place<V, Flat>(V::most(V::load_depth(work.depth + i), V::all(1.0f))));
   std::fill(work.shining + first, work.shining + last, uint8_t(0));
   const float v = float(Height / 2 - y) - 0.5f;
   for(int i = 0; i < lights.count; ++i) {
     const auto span = lights.spans[i][y];
     if(span.left >= span.right) continue;
-    work.row[i] = row_of(lights.lights[i], v);
-    measure_row<V>(lights.lights[i], work.row[i], span.left, span.right, first, last, uint8_t(1 << i), work, work.light[i]);
+    work.row[i] = Flat ? flat_row_of(lights.lights[i], v) : row_of(lights.lights[i], v);
+    measure_row<V, Flat>(lights.lights[i], work.row[i], span.left, span.right, first, last, uint8_t(1 << i), work, work.light[i]);
   }
 }
 // How bright light `i` is on the pixels of a cell it shines on.
-template<class V, int Width, int Height>
+template<class V, bool Flat = false, int Width, int Height>
 typename V::I16 level_at(const uint16_t *depth, const Lights<Width, Height> &lights, const RowWork<Width> &work, int i, int cell) noexcept {
   if(!work.light[i].exact[cell]) return cell_level<V, Width>(work.light[i], cell);
   int16_t levels[lanes];
-  exact_level<V>(lights.lights[i], work.row[i], depth + cell * lanes, float(cell * lanes - Width / 2) + 0.5f, levels);
+  exact_level<V, Flat>(lights.lights[i], work.row[i], depth + cell * lanes, float(cell * lanes - Width / 2) + 0.5f, levels);
   return V::load(levels);
 }
 
 // Lights the rows [first_row, first_row + rows); `pixels` and `depth` start at the first of them.
-template<class V, int Width, int Height>
+template<class V, bool Flat = false, int Width, int Height>
 void light_rows(uint16_t *pixels, const uint16_t *depth, int first_row, int rows, const Lights<Width, Height> &lights) noexcept {
   static_assert(Width / 2 % lanes == 0, "the rounding pattern is placed from the screen's centre");
   RowWork<Width> work;
   for(int y = first_row; y < first_row + rows; ++y, pixels += Width, depth += Width) {
-    begin_row<V>(depth, y, lights, work);
+    begin_row<V, Flat>(depth, y, lights, work);
     const auto round5 = V::load(round5_pattern[(y - Height / 2) & 7]), round6 = V::load(round6_pattern[(y - Height / 2) & 7]);
     for(int cell = work.first; cell < work.last; ++cell) {
       unsigned shining = work.shining[cell];
@@ -493,7 +548,7 @@ void light_rows(uint16_t *pixels, const uint16_t *depth, int first_row, int rows
       int i = 0;
       for(; !(shining & 1); shining >>= 1) ++i;
       const Light *light = lights.lights + i;
-      auto level = level_at<V>(depth, lights, work, i, cell);
+      auto level = level_at<V, Flat>(depth, lights, work, i, cell);
       auto high = V::multiply(level, V::all(&light->high)), middle = V::multiply(level, V::all(&light->middle));
       auto low = V::multiply(level, V::all(&light->low));
       // The light of several lamps is added before it meets the pixels.
@@ -501,7 +556,7 @@ void light_rows(uint16_t *pixels, const uint16_t *depth, int first_row, int rows
         ++i;
         if(!(shining & 1)) continue;
         light = lights.lights + i;
-        level = level_at<V>(depth, lights, work, i, cell);
+        level = level_at<V, Flat>(depth, lights, work, i, cell);
         high = V::add(high, V::multiply(level, V::all(&light->high)));
         middle = V::add(middle, V::multiply(level, V::all(&light->middle)));
         low = V::add(low, V::multiply(level, V::all(&light->low)));
@@ -512,7 +567,8 @@ void light_rows(uint16_t *pixels, const uint16_t *depth, int first_row, int rows
 }
 template<int Width, int Height>
 void light_band(uint16_t *pixels, const uint16_t *depth, int first_row, int rows, const Lights<Width, Height> &lights) noexcept {
-  light_rows<Lanes>(pixels, depth, first_row, rows, lights);
+  if(lights.flat) light_rows<Lanes, true>(pixels, depth, first_row, rows, lights);
+  else light_rows<Lanes>(pixels, depth, first_row, rows, lights);
 }
 
 }

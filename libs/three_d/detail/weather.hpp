@@ -197,6 +197,12 @@ inline void prepare_weather(const Weather3DValue &weather, const View &view, Red
   }
 }
 
+// For a flat camera, whose distances on the screen are not those of the lens the drops fall through: they fall in
+// front of everything.
+inline void bring_to_front(PreparedWeather &weather) noexcept {
+  for(int i = 0; i < weather.count; ++i) weather.drops[i].depth = uint16_t(depth_numerator);
+}
+
 // Draws the drops in front of what is there. The band's depth may also be the keys of a warped frame,
 // which are depth + 1: pass key_offset 1 for those.
 inline void draw_weather(const Band &band, const PreparedWeather &weather, uint16_t key_offset = 0) noexcept {

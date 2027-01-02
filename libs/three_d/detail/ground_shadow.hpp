@@ -35,8 +35,12 @@ struct View {
   float near_plane;
   GroundDepth depth;
 
-  // Returns false when the camera lies in the plane and can only see its edge.
-  bool set(const float *m, float plane_y, int width, int height, float near_distance, float depth_scale) noexcept {
+  // Returns false when the camera lies in the plane and can only see its edge. `flat` is null for a perspective
+  // camera; the two distances then mean nothing.
+  bool set(const float *m, float plane_y, int width, int height, float near_distance, float depth_scale,
+           const FlatDepth *flat = nullptr) noexcept {
+    // A flat camera's w is 1 everywhere. What lies before its near plane has no stored depth to darken.
+    if(flat) near_distance = 0.5f;
     const auto clip = [&](int i) { return Linear{m[i], m[8 + i], m[4 + i] * plane_y + m[12 + i]}; };
     const auto combine = [](const Linear &a, float scale_a, const Linear &b, float scale_b) {
       return Linear{a.x * scale_a + b.x * scale_b, a.z * scale_a + b.z * scale_b, a.constant * scale_a + b.constant * scale_b};
@@ -66,12 +70,20 @@ struct View {
     // Comparisons use the whole part of a depth. The margin keeps a depth that is a whole number
     // from rounding to just below it; it is twice the error that the rounded steps can add up to.
     constexpr double margin = depth_one / 128;
-    const double at_first_center = (origin + half * (dx + dy)) * scale + margin;
+    double step_x = dx * scale, step_y = dy * scale, at_first_center = (origin + half * (dx + dy)) * scale + margin;
+    if(flat) {
+      // The stored depth is linear in the plane's x and z, and so are the screen's column and row.
+      const double flat_scale = depth_one / (wide(column.x) * wide(row.z) - wide(column.z) * wide(row.x));
+      const double along_x = wide(flat->x), along_z = wide(flat->z), level = wide(flat->y) * wide(plane_y) + wide(flat->constant);
+      step_x = (along_x * wide(row.z) - along_z * wide(row.x)) * flat_scale;
+      step_y = (along_z * wide(column.x) - along_x * wide(column.z)) * flat_scale;
+      at_first_center = level * depth_one + step_x * (half - wide(column.constant)) + step_y * (half - wide(row.constant)) + margin;
+    }
     // Far beyond any visible slope, and safe to convert.
     constexpr double limit = 1e15;
-    if(!(std::fabs(dx * scale) < limit && std::fabs(dy * scale) < limit && std::fabs(at_first_center) < limit)) return false;
+    if(!(std::fabs(step_x) < limit && std::fabs(step_y) < limit && std::fabs(at_first_center) < limit)) return false;
     const auto fixed = [](double value) { return uint32_t(int64_t(std::floor(value + half))); };
-    depth = {fixed(at_first_center), fixed(dx * scale), fixed(dy * scale)};
+    depth = {fixed(at_first_center), fixed(step_x), fixed(step_y)};
     return true;
   }
 };

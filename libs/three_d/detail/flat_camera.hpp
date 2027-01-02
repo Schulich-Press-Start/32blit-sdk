@@ -32,10 +32,14 @@ struct View {
   float eye_distance = 0;
   float pixels_per_metre = 0;
 
-  // The stored depth at a distance from the camera along its view.
-  float stored(double distance) const noexcept {
-    const double part = (distance - double(near_plane)) / (double(far_plane) - double(near_plane));
-    return float(double(nearest) + (double(farthest) - double(nearest)) * std::clamp(part, double(0), double(1)));
+  // The distance from the camera along its view at a stored depth.
+  double distance(double stored) const noexcept {
+    return double(near_plane) + (double(nearest) - stored) * (double(far_plane) - double(near_plane)) / (double(nearest) - double(farthest));
+  }
+  // The stored depth at a distance from the camera along its view, and the same going on beyond both planes.
+  float stored(double distance) const noexcept { return float(std::clamp(stored_beyond(distance), double(farthest), double(nearest))); }
+  double stored_beyond(double distance) const noexcept {
+    return double(nearest) + (double(farthest) - double(nearest)) * (distance - double(near_plane)) / (double(far_plane) - double(near_plane));
   }
 };
 

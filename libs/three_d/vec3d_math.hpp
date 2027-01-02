@@ -83,7 +83,8 @@ namespace sdk {
     const float screen_aspect = screen_camera.aspect_ratio > 0 ? screen_camera.aspect_ratio
                                                                : float(screen_width) / float(screen_height);
     if(camera.projection == Projection3D::Flat) camera.view_height *= float(render_height) / float(screen_height);
-    else camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
+    // A flat camera looks at the sky through this lens.
+    camera.fov_degrees = 2.0f * std::atan(half) * degrees_per_radian;
     camera.aspect_ratio = screen_aspect * float(render_width) * float(screen_height) /
                           (float(screen_width) * float(render_height));
     return camera;

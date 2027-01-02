@@ -5,7 +5,8 @@
 namespace sdk::effects {
 
 // Distance fog over finished pixels. The amount is linear in stored depth, then squared: nothing at
-// `start`, full at `end`, and no division per pixel.
+// `start`, full at `end`, and no division per pixel. A flat camera's stored depth is linear in distance, so
+// its fog gathers later than that of a perspective one between the same two distances.
 struct Fog {
   // Stored depth at the start, and how much smaller it is at the end.
   int16_t start = 0, range = 1;
@@ -15,21 +16,27 @@ struct Fog {
   uint16_t high = 0, middle = 0, low = 0;
 };
 
-inline Fog make_fog(const Fog3DValue &value, float near_plane, RedBits red) noexcept {
-  const float nearest = std::max(value.start, near_plane), farthest = std::max(value.end, nearest);
-  const int start = int(std::min(depth_numerator * near_plane / nearest, depth_numerator));
-  const int range = std::max(start - int(depth_numerator * near_plane / farthest), 1);
+// From the stored depths where fog starts and where it is complete.
+inline Fog make_fog_between(Color3D fog_color, int start, int end, RedBits red) noexcept {
+  const int range = std::max(start - end, 1);
   Fog fog;
   fog.start = int16_t(start);
-  fog.range = int16_t(range);
+  // Fog that ends beyond what can be stored never gets complete.
+  fog.range = int16_t(std::min(range, 32767));
   while((range << fog.shift) < 16384) ++fog.shift;
   constexpr int32_t full = 16384 << 15;
   fog.scale = int16_t(std::min<int32_t>((full + (range << fog.shift) - 1) / (range << fog.shift), 32767));
-  const uint16_t color = plain_color(channels(value.color, red));
+  const uint16_t color = plain_color(channels(fog_color, red));
   fog.high = color >> 11;
   fog.middle = color >> 5 & 63;
   fog.low = color & 31;
   return fog;
+}
+
+inline Fog make_fog(const Fog3DValue &value, float near_plane, RedBits red) noexcept {
+  const float nearest = std::max(value.start, near_plane), farthest = std::max(value.end, nearest);
+  return make_fog_between(value.color, int(std::min(depth_numerator * near_plane / nearest, depth_numerator)),
+                          int(depth_numerator * near_plane / farthest), red);
 }
 
 // How much fog covers a stored depth, 0 to 256. Sprites drawn after the fog multiply their opacity

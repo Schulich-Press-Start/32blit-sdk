@@ -38,15 +38,24 @@ struct Blend {
   uint16_t color = 0, weight = 0;
 };
 
-// Whether the stored depth of a pixel is the receiving surface, whose depth there is `surface`.
+// A flat camera's stored depth as a function of a world position: linear, where a perspective one is one over the
+// distance. Its steps are equally far apart everywhere.
+struct FlatDepth {
+  float x, y, z, constant;
+};
+
+// Whether the stored depth of a pixel is the receiving surface, whose depth there is `surface`. A share of a flat
+// camera's depth would be a distance in metres, and darken what stands on the surface.
+template<bool Flat = false>
 inline bool on_surface(uint16_t stored, int surface) noexcept {
-  const int tolerance = (surface >> 8) + 4;
+  const int tolerance = Flat ? 4 : (surface >> 8) + 4;
   // Zero is a cleared pixel. Each subtraction wraps to a large number below the range it tests.
   return uint32_t(stored) - 1u < 0x7fffu && uint32_t(int(stored) - surface + tolerance) <= uint32_t(2 * tolerance);
 }
 #if BLIT3D_SHADOW_NEON
+template<bool Flat = false>
 inline uint16x8_t on_surface(int16x8_t stored, int16x8_t surface) noexcept {
-  const int16x8_t tolerance = vaddq_s16(vshrq_n_s16(surface, 8), vdupq_n_s16(4));
+  const int16x8_t tolerance = Flat ? vdupq_n_s16(4) : vaddq_s16(vshrq_n_s16(surface, 8), vdupq_n_s16(4));
   const uint16x8_t near = vcleq_u16(vreinterpretq_u16_s16(vabdq_s16(stored, surface)), vreinterpretq_u16_s16(tolerance));
   return vandq_u16(near, vcgtq_s16(stored, vdupq_n_s16(0)));
 }
@@ -89,6 +98,7 @@ public:
   }
 
   // `depth` and `pixels` start at screen row `top`. Only pixels on the ground plane change.
+  template<bool Flat = false>
   void shade(const uint16_t *depth, uint16_t *pixels, int top, const GroundDepth &plane, const Blend &blend) noexcept {
     uint32_t *word = bits_;
 #if BLIT3D_SHADOW_NEON
@@ -120,7 +130,7 @@ public:
           const int32x4_t start4 = vdupq_n_s32(int32_t(start));
           const int16x8_t ground = vmaxq_s16(vcombine_s16(vqshrn_n_s32(vaddq_s32(start4, ramp0), 15),
                                                           vqshrn_n_s32(vaddq_s32(start4, ramp1), 15)), vdupq_n_s16(0));
-          uint16x8_t write = on_surface(vreinterpretq_s16_u16(vld1q_u16(depth + x)), ground);
+          uint16x8_t write = on_surface<Flat>(vreinterpretq_s16_u16(vld1q_u16(depth + x)), ground);
           write = vandq_u16(write, vtstq_u16(vdupq_n_u16(uint16_t(group)), lanes));
           const uint8x8_t any = vmovn_u16(write);
           if(!vget_lane_u64(vreinterpret_u64_u8(any), 0)) continue;
@@ -132,7 +142,7 @@ public:
 #else
           uint32_t fixed = start;
           for(int lane = 0; lane < 8; ++lane, fixed += plane.dx) {
-            if(!(group >> lane & 1u) || !on_ground(depth[x + lane], fixed)) continue;
+            if(!(group >> lane & 1u) || !on_ground<Flat>(depth[x + lane], fixed)) continue;
             const uint32_t pixel = pixels[x + lane];
             pixels[x + lane] = uint16_t((((pixel & 0xf81fu) * keep + red_blue) >> 6 & 0xf81fu) | (((pixel & 0x07e0u) * keep + green) >> 6 & 0x07e0u));
           }
@@ -199,8 +209,9 @@ private:
     b.x = bx;
   }
 
+  template<bool Flat = false>
   static bool on_ground(uint16_t stored, uint32_t fixed) noexcept {
-    return on_surface(stored, std::max(int(int32_t(fixed) >> 15), 0));
+    return on_surface<Flat>(stored, std::max(int(int32_t(fixed) >> 15), 0));
   }
 
   uint32_t bits_[words * Rows]{};

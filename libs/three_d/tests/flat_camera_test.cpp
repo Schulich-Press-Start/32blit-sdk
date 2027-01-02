@@ -2,6 +2,8 @@
 #include "../../tests/support/allocation_guard.hpp"
 #include "../../tests/support/check.hpp"
 #include "billboard_math.hpp"
+#include "environment_3d.hpp"
+#include "detail/spot_light.hpp"
 #include "vec3d_math.hpp"
 #include "graphics/surface.hpp"
 
@@ -40,6 +42,7 @@ Frame& frame() { static Frame value; return value; }
 std::unique_ptr<sdk::Renderer3D> session() {
     sdk::Config3D config;
     config.max_meshes = 48; config.max_textures = 4; config.max_instances = 48; config.max_billboards = 4;
+    config.max_round_shadows = 2;
     config.resource_budget_bytes = 16 * 1024 * 1024;
     config.clear_color = {0, 0, 0};
     auto renderer = sdk::Renderer3D::create(config, error);
@@ -410,6 +413,219 @@ void draws_billboards() {
     std::puts("billboards ok");
 }
 
+// The effects below need the same floor: unlit, so that its pixels are known, with the camera's range on both sides.
+World floor_world(sdk::Color3D color) {
+    World world;
+    Object ground;
+    ground.model.quad({-40, 0, 40}, {40, 0, 40}, {40, 0, -40}, {-40, 0, -40});
+    ground.color = color;
+    ground.double_sided = true;
+    world.add(std::move(ground));
+    return world;
+}
+// Where the middle of a pixel sees the floor at y = 0.
+Vec3D floor_at(const sdk::Camera3DValue& camera, int x, int y, float& distance) {
+    Vec3D origin, direction;
+    CHECK(sdk::camera_ray3d(camera, float(x) + .5f, float(y) + .5f, frame().width, frame().height, origin, direction));
+    distance = -origin.y / direction.y;
+    return {origin.x + direction.x * distance, 0, origin.z + direction.z * distance};
+}
+uint16_t pixel_at(const Picture& picture, int x, int y) { return picture[size_t(y) * size_t(frame().width) + size_t(x)]; }
+int green(uint16_t pixel) { return pixel >> 5 & 63; }
+
+void casts_ground_shadows() {
+    auto world = floor_world({255, 255, 255});
+    Object crate;
+    crate.model = box({.7f, 1, .5f});
+    crate.pose.position = {.4f, 1.3f, -.6f};
+    crate.color = {248, 0, 0};
+    world.add(std::move(crate));
+    OK(world.renderer->set_cast_shadows(world.instances[1], true, error));
+    const Vec3D light{.4f, -1, .3f};
+    OK(world.renderer->set_directional_light(light, {255, 255, 255}, 1, error));
+    sdk::DirectionalShadow3DValue shadows;
+    shadows.enabled = true; shadows.opacity = .5f;
+    OK(world.renderer->set_directional_shadows(shadows, error));
+    for(const auto& look : looks) {
+        if(look.toward.y == 0) continue;
+        const auto camera = flat_camera(back(look.toward, 30), look.toward, 8, .1f, 60);
+        OK(world.renderer->set_camera(camera, error));
+        const Picture& picture = frame().draw(*world.renderer);
+        size_t dark = 0, wrong = 0;
+        for(int y = 0; y < frame().height; ++y)
+            for(int x = 0; x < frame().width; ++x) {
+                const uint16_t pixel = pixel_at(picture, x, y);
+                // The crate itself never gets darker.
+                if(!green(pixel)) { CHECK(pixel == rgb565(248, 0, 0)); continue; }
+                const bool shaded = green(pixel) < 40;
+                CHECK(shaded ? green(pixel) >= 30 && green(pixel) <= 32 : pixel == 0xffff);
+                dark += shaded;
+                bool found = false;
+                for(const float off : {0.0f, .06f, -.06f})
+                    for(const float down : {0.0f, .06f, -.06f}) {
+                        Vec3D origin, direction;
+                        CHECK(sdk::camera_ray3d(camera, float(x) + .5f + off, float(y) + .5f + down, frame().width, frame().height, origin, direction));
+                        const float distance = -origin.y / direction.y;
+                        const Vec3D place{origin.x + direction.x * distance, 0, origin.z + direction.z * distance};
+                        bool covered = false;
+                        const auto& crate_corners = world.objects[1].world;
+                        const auto& indices = world.objects[1].model.indices;
+                        for(size_t i = 0; i < indices.size() && !covered; i += 3) {
+                            float t, u, v;
+                            covered = sdk::ray_triangle3d(place, {-light.x, -light.y, -light.z}, crate_corners[indices[i]], crate_corners[indices[i + 1]], crate_corners[indices[i + 2]], t, u, v);
+                        }
+                        found |= covered == shaded;
+                    }
+                wrong += !found;
+            }
+        if(wrong) std::fprintf(stderr, "ground shadow %s: %zu wrong pixels\n", look.name, wrong);
+        CHECK(dark > 300 && wrong == 0);
+    }
+    std::puts("ground shadows ok");
+}
+
+void lays_round_shadows() {
+    auto world = floor_world({255, 255, 255});
+    Object post;
+    post.model = box({.1f, .5f, .1f});
+    post.pose.position = {0, .5f, 0};
+    post.color = {248, 0, 0};
+    world.add(std::move(post));
+    sdk::RoundShadow3DValue shadow;
+    shadow.radius = 1.2f; shadow.opacity = .8f;
+    OK(world.renderer->set_round_shadows(&shadow, 1, error));
+    for(const auto& look : looks) {
+        if(look.toward.y == 0) continue;
+        const auto camera = flat_camera(back(look.toward, 30), look.toward, 4, .1f, 60);
+        OK(world.renderer->set_camera(camera, error));
+        const Picture& picture = frame().draw(*world.renderer);
+        size_t dark = 0;
+        for(int y = 0; y < frame().height; ++y)
+            for(int x = 0; x < frame().width; ++x) {
+                const uint16_t pixel = pixel_at(picture, x, y);
+                // What stands in the shadow keeps its colour. Only the pixel that touches the floor is as deep as it.
+                if(!green(pixel)) {
+                    CHECK(pixel == rgb565(248, 0, 0) || (y + 1 < frame().height && green(pixel_at(picture, x, y + 1))));
+                    continue;
+                }
+                float distance;
+                const Vec3D place = floor_at(camera, x, y, distance);
+                const float inside = std::max(1 - (place.x * place.x + place.z * place.z) / (1.2f * 1.2f), 0.0f);
+                const float expected = 63 * (1 - .8f * inside * inside * (3 - 2 * inside));
+                CHECK(std::fabs(float(green(pixel)) - expected) < 2.5f);
+                dark += expected < 50;
+            }
+        CHECK(dark > 1000);
+    }
+    // From below the floor hides it.
+    OK(world.renderer->set_camera(flat_camera({0, -30, 0}, {0, 1, 0}, 4, .1f, 60), error));
+    const Picture& below = frame().draw(*world.renderer);
+    // The foot of the post lies in the floor and may show through.
+    for(const auto pixel : below) CHECK(pixel == 0xffff || pixel == rgb565(248, 0, 0));
+    std::puts("round shadows ok");
+}
+
+void shines_spot_lights() {
+    auto world = floor_world({96, 96, 96});
+    OK(world.renderer->set_ambient(.65f, error));
+    OK(world.renderer->set_directional_light({0, -1, 0}, {255, 255, 255}, .5f, error));
+    sdk::SpotLight3DValue light;
+    light.position = {-1, 3, .5f}; light.direction = {.3f, -1, -.2f};
+    light.range = 7; light.angle = 50; light.intensity = 1;
+    OK(world.renderer->set_spot_light(0, light, error));
+    for(const auto& look : looks) {
+        if(look.toward.y == 0) continue;
+        for(const float far_plane : {60.0f, 400.0f}) {
+            const auto camera = flat_camera(back(look.toward, 30), look.toward, 9, .1f, far_plane);
+            OK(world.renderer->set_camera(camera, error));
+            const Picture& picture = frame().draw(*world.renderer);
+            size_t bright = 0;
+            float worst = 0;
+            for(int y = 0; y < frame().height; ++y)
+                for(int x = 0; x < frame().width; ++x) {
+                    float distance;
+                    const Vec3D place = floor_at(camera, x, y, distance);
+                    const float level = sdk::spot_detail::brightness_at(light, place);
+                    const float expected = 24 * (1 + level * sdk::spot_detail::gain_for(.65f, .5f));
+                    worst = std::max(worst, std::fabs(float(green(pixel_at(picture, x, y))) - expected));
+                    bright += level > .2f;
+                }
+            if(worst > 2.5f) std::fprintf(stderr, "spot light %s, far %g: %g off\n", look.name, double(far_plane), double(worst));
+            CHECK(bright > 1000 && worst <= 2.5f);
+        }
+    }
+    std::puts("spot lights ok");
+}
+
+void surrounds_with_sky_and_fog() {
+    auto world = floor_world({0, 0, 0});
+    OK(world.renderer->prepare_environment(error));
+    sdk::Environment3DValue around;
+    around.fog.enabled = true;
+    around.fog.start = 25; around.fog.end = 35; around.fog.color = {255, 255, 255};
+    OK(world.renderer->set_environment(around, error));
+    const Vec3D toward = looks[2].toward;
+    const auto camera = flat_camera(back(toward, 30), toward, 12, .1f, 60);
+    const auto check_fog = [&](float start, float end) {
+        OK(world.renderer->set_camera(camera, error));
+        const Picture& picture = frame().draw(*world.renderer);
+        for(int y = 0; y < frame().height; y += 3)
+            for(int x = 0; x < frame().width; x += 3) {
+                float distance;
+                floor_at(camera, x, y, distance);
+                const float t = std::clamp((distance - start) / (end - start), 0.0f, 1.0f);
+                CHECK(std::fabs(float(green(pixel_at(picture, x, y))) - 63 * t * t) < 2);
+            }
+    };
+    check_fog(25, 35);
+    // Fog that would be complete far beyond the far plane.
+    around.fog.start = 20; around.fog.end = 500;
+    OK(world.renderer->set_environment(around, error));
+    check_fog(20, 500);
+
+    // Behind everything lies the sky that a lens in the same place would show.
+    around = {};
+    around.sky.enabled = true;
+    around.sky.clouds = .6f;
+    around.sky.stars = .5f;
+    around.sky.sun = {.1f, .2f, -1};
+    around.water_count = 1;
+    around.water[0].size_x = around.water[0].size_z = 40;
+    around.water[0].position = {0, -3, 0};
+    OK(world.renderer->set_environment(around, error));
+    OK(world.renderer->destroy(world.instances[0], error));
+    auto level = flat_camera({0, 2, 10}, {0, .1f, -1}, 6, .1f, 60);
+    OK(world.renderer->set_camera(level, error));
+    const Picture flat_sky = frame().draw(*world.renderer);
+    const float sun = world.renderer->sun_visibility();
+    level.position = {50, 7, 3}; level.target = {50, 7.1f, 2};
+    OK(world.renderer->set_camera(level, error));
+    CHECK(frame().draw(*world.renderer) == flat_sky);
+    around.water_count = 0;
+    OK(world.renderer->set_environment(around, error));
+    level.projection = sdk::Projection3D::Perspective;
+    OK(world.renderer->set_camera(level, error));
+    CHECK(frame().draw(*world.renderer) == flat_sky && sun == 1 && world.renderer->sun_visibility() == 1);
+
+    // Rain falls in front of what is nearest.
+    around = {};
+    around.weather.enabled = true;
+    around.weather.amount = 1;
+    Object wall;
+    wall.model = box({20, 20, .1f});
+    wall.pose.position = {0, 0, 9};
+    wall.color = {40, 40, 40};
+    world.add(std::move(wall));
+    OK(world.renderer->set_camera(flat_camera({0, 2, 10}, {0, 0, -1}, 6, .1f, 60), error));
+    const Picture dry = frame().draw(*world.renderer);
+    OK(world.renderer->set_environment(around, error));
+    const Picture& wet = frame().draw(*world.renderer);
+    size_t drops = 0;
+    for(size_t i = 0; i < wet.size(); ++i) drops += wet[i] != dry[i];
+    CHECK(drops > 200);
+    std::puts("sky and fog ok");
+}
+
 // Nothing of a flat camera stays behind in a perspective one, and drawing allocates nothing.
 void switches_back() {
     auto world = random_world(19, true);
@@ -489,6 +705,10 @@ int main() {
     draws_metal();
     draws_billboards();
     draws_huge_meshes();
+    casts_ground_shadows();
+    lays_round_shadows();
+    shines_spot_lights();
+    surrounds_with_sky_and_fog();
     scrolls_by_whole_pixels();
     switches_back();
     matches_rays();

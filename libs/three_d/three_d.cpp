@@ -185,6 +185,7 @@ bool valid(const sdk::Environment3DValue& value) {
  }
  return true;
 }
+using flat_view=sdk::flat_detail::View;
 // Sky, fog, weather and water of one view. The owner thread prepares it before the bands are drawn;
 // both lanes then only read it.
 struct Atmosphere {
@@ -211,7 +212,9 @@ struct Atmosphere {
   static_assert(float(pip3D::Z_DEPTH_MAX)==sdk::effects::depth_numerator);
   sdk::effects::build_noise_tile(clouds,4);sdk::effects::build_noise_tile(ripples,2);
  }
- void prepare(const sdk::Camera3DValue& camera,uint64_t view_revision) {
+ // The sky and the weather of a flat camera are seen through a lens of its field of view: along parallel rays the
+ // sky would be one colour. Its water is not drawn yet.
+ void prepare(const sdk::Camera3DValue& camera,const flat_view* flat,uint64_t view_revision) {
   using namespace sdk::effects;
   if(revision==view_revision) return;
   revision=view_revision;water_count=0;
@@ -227,11 +230,15 @@ struct Atmosphere {
    sun=shown_sun(view,value.sky.sun,sun_radius(view),guard_x,guard_y);
   }
   if(value.fog.enabled) {
-   fog=make_fog(value.fog,camera.near_plane,RedBits::High);
+   fog=flat?make_fog_between(value.fog.color,int(flat->stored(double(value.fog.start))),int(std::max(flat->stored_beyond(double(value.fog.end)),-1e9)),RedBits::High):
+    make_fog(value.fog,camera.near_plane,RedBits::High);
    background=uint16_t(fog.high<<11|fog.middle<<5|fog.low);
   }
-  if(value.weather.enabled) prepare_weather(value.weather,view,RedBits::High,weather);
-  for(unsigned i=0;i<value.water_count;++i)
+  if(value.weather.enabled) {
+   prepare_weather(value.weather,view,RedBits::High,weather);
+   if(flat) bring_to_front(weather);
+  }
+  if(!flat) for(unsigned i=0;i<value.water_count;++i)
    if(prepare_water(value.water[i],value.sky,view,RedBits::High,spans[water_count],water[water_count])) ++water_count;
  }
 };
@@ -410,7 +417,6 @@ struct BillboardResource {
  sdk::Billboard3DValue value{};
  uint64_t revision=0;
 };
-using flat_view=sdk::flat_detail::View;
 // `camera` is one that set_camera() accepted.
 flat_view make_flat_view(const sdk::Camera3DValue& camera) noexcept {
  using namespace sdk::flat_detail;
@@ -656,10 +662,9 @@ struct Renderer3D::Impl {
  // One reflection_detail::LayerPass per lane; only there once a reflection was created.
  static constexpr size_t kept_depth_size=reflection_detail::LayerPass::kept_size(pip3D::SCREEN_WIDTH,pip3D::SCREEN_BAND_HEIGHT);
  std::unique_ptr<uint16_t[]> kept_depth;
- // Null until prepare_environment(). `surrounded` is false while nothing in it is switched on, and for a flat
- // camera, which does not draw it yet.
+ // Null until prepare_environment(); `surrounded` is false while nothing in it is switched on.
  std::unique_ptr<Atmosphere> atmosphere;
- bool environment_used=false,surrounded=false;
+ bool surrounded=false;
  // Every change that can alter a pixel takes the next number, so a number names one resource in one
  // state: a slot reused by another resource, or a value changed and restored, never looks unchanged.
  uint64_t last_revision=0;
@@ -852,9 +857,13 @@ struct Renderer3D::Impl {
  }
  void prepare_spot_lights() {
   spot_lights.count=0;
-  if(!spots.active||flat()) return;
+  if(!spots.active) return;
   const float gain=spot_detail::gain_for(ambient,directional_intensity);
-  const spot_detail::View view(renderer.getViewProjMatrix().m,camera.near_plane,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
+  const auto* seen=flat();
+  const spot_detail::View view=seen?
+   spot_detail::View(seen->matrix,{seen->forward[0],seen->forward[1],seen->forward[2]},camera.position,seen->distance(0),seen->distance(1)-seen->distance(0),
+    pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT):
+   spot_detail::View(renderer.getViewProjMatrix().m,camera.near_plane,pip3D::SCREEN_WIDTH,pip3D::SCREEN_HEIGHT);
   for(uint8_t slot=0;slot<max_spot_lights3d;++slot) {
    const uint8_t at=spot_lights.count;
    if(spot_detail::prepare(spots.value[slot],view,gain,spot_lights)) spot_slots[at]=slot;
@@ -1003,7 +1012,8 @@ struct Renderer3D::Impl {
     caster.draw(mask,band,shadow_view);
     shadowed=true;
    }
-   if(shadowed) {
+   if(shadowed&&flat()) mask.template shade<true>(target.getZBuffer().data(),target.getFrameBuffer(),band_top,shadow_view.depth,shadow_blend);
+   else if(shadowed) {
 #if defined(BLIT3D_RASTER_PROFILE) && BLIT3D_RASTER_PROFILE
     if(auto* counts=raster_profile_detail::current)
      mask.observe(target.getZBuffer().data(),band_top,shadow_view.depth,[counts](uint16_t stored,bool on_ground) { counts->shadow_pixel(stored,on_ground); });
@@ -1663,7 +1673,6 @@ bool Renderer3D::set_camera(const Camera3DValue& c,Error3D& error) {
  impl_->camera=c;impl_->camera_set=true;impl_->view_revision=impl_->next_revision();
  const auto* flat=impl_->flat();
  if(flat) impl_->flat_view=make_flat_view(c);
- impl_->surrounded=impl_->environment_used&&!flat;
  if(was_flat!=bool(flat)) for(uint16_t i=0;i<impl_->config.max_instances;++i) if(auto* instance=impl_->instances[i].object.get())
   instance->for_each_instance([&](pip3D::MeshInstance& target) { target.setAffineTextureMapping(impl_->affine_mapping(instance->options)); });
  impl_->for_each_renderer([&](pip3D::Renderer& target) {
@@ -1770,18 +1779,18 @@ bool Renderer3D::prepare_environment(Error3D& error) {
 bool Renderer3D::set_environment(const Environment3DValue& value,Error3D& error) {
  error=Error3D::None;
  const bool on=used(value);
- if(!on&&!impl_->environment_used) return true;
+ if(!on&&!impl_->surrounded) return true;
  if(!valid(value)) return fail(error,Error3D::InvalidEnvironment);
  if(!impl_->atmosphere) return fail(error,Error3D::InvalidConfig);
  const TextureResource* picture=nullptr;
  if(value.sky.enabled&&value.sky.picture&&!(picture=impl_->sky_picture(value.sky.picture))) return fail(error,Error3D::InvalidHandle);
  const effects::NoiseTile* shape=nullptr;
  if(value.sky.enabled&&value.sky.cloud_shape&&!(shape=impl_->cloud_shape(value.sky.cloud_shape))) return fail(error,Error3D::InvalidHandle);
- if(on==impl_->environment_used&&same(impl_->atmosphere->value,value)) return true;
+ if(on==impl_->surrounded&&same(impl_->atmosphere->value,value)) return true;
  if(picture) Impl::point_at(*picture,impl_->atmosphere->picture);
  else impl_->atmosphere->picture.pixels=nullptr;
  impl_->atmosphere->sky.cloud_shape=shape;
- impl_->atmosphere->value=value;impl_->environment_used=on;impl_->surrounded=on&&!impl_->flat();
+ impl_->atmosphere->value=value;impl_->surrounded=on;
  impl_->view_revision=impl_->next_revision();return true;
 }
 float Renderer3D::sun_visibility() const noexcept {
@@ -1866,10 +1875,17 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
 #endif
  const auto& shadows=impl_->shadows;
  const auto* flat=impl_->flat();
- const bool casting=!flat&&shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
+ shadow_detail::FlatDepth flat_depth{};
+ const shadow_detail::FlatDepth* shadow_depth=nullptr;
+ Vec3D shadow_eye=impl_->camera.position;
+ if(flat) {
+  flat_depth={flat->depth.x,flat->depth.y,flat->depth.z,flat->depth.constant};shadow_depth=&flat_depth;
+  shadow_eye={shadow_eye.x-flat->forward[0]*flat->eye_distance,shadow_eye.y-flat->forward[1]*flat->eye_distance,shadow_eye.z-flat->forward[2]*flat->eye_distance};
+ }
+ const bool casting=shadows.enabled&&shadows.opacity>0&&impl_->directional_intensity>0&&impl_->light_reaches_ground&&
   impl_->shadow_view.set(impl_->renderer.getViewProjMatrix().m,shadows.plane_y,render_width(),render_height(),
-   impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane);
- if(impl_->surrounded) impl_->atmosphere->prepare(impl_->camera,impl_->view_revision);
+   impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane,shadow_depth);
+ if(impl_->surrounded) impl_->atmosphere->prepare(impl_->camera,flat,impl_->view_revision);
  const Fog3DValue* fog=impl_->surrounded&&impl_->atmosphere->value.fog.enabled?&impl_->atmosphere->value.fog:nullptr;
  bool foggy=fog&&impl_->atmosphere->water_count;
  const auto prepare_instance=[&](InstanceResource* resource) {
@@ -1917,10 +1933,10 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
  Impl::Profile::Scope billboards_profile(profile.active,profile.billboard_prepare);
 #endif
  size_t round_count=0;
- for(size_t i=0;i<(flat?0:impl_->round_shadow_count);++i) {
+ for(size_t i=0;i<impl_->round_shadow_count;++i) {
   auto& shadow=impl_->round_shadows[i];
-  if(shadow.value.opacity>0&&shadow.seen.set(impl_->renderer.getViewProjMatrix().m,impl_->camera.position,shadow.value,render_width(),render_height(),
-     impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane)) impl_->visible_round_shadows[round_count++]=&shadow;
+  if(shadow.value.opacity>0&&shadow.seen.set(impl_->renderer.getViewProjMatrix().m,shadow_eye,shadow.value,render_width(),render_height(),
+     impl_->camera.near_plane,float(pip3D::Z_DEPTH_MAX)*impl_->camera.near_plane,shadow_depth)) impl_->visible_round_shadows[round_count++]=&shadow;
  }
  size_t billboard_count=0,alpha_count=0;
  const auto prepare_sprite=[&](BillboardResource* resource) {
@@ -1930,7 +1946,8 @@ bool Renderer3D::render_view(blit::Surface& destination,const Instance3D* instan
   const bool alpha=resource->value.blend==BillboardBlend3D::Alpha;
   if(fog) {
    // What lies behind a see-through billboard is at least as foggy, so fading it is enough.
-   if(alpha) prepared.opacity=uint8_t(prepared.opacity*(256-effects::fog_amount_at(impl_->atmosphere->fog,impl_->camera.near_plane,float(prepared.center_depth)))>>8);
+   if(alpha) prepared.opacity=uint8_t(prepared.opacity*(256-(flat?effects::fog_amount(impl_->atmosphere->fog,uint16_t(flat->stored(prepared.center_depth))):
+    effects::fog_amount_at(impl_->atmosphere->fog,impl_->camera.near_plane,float(prepared.center_depth))))>>8);
    else for(unsigned i=0;i<prepared.count;++i) foggy|=prepared.vertices[i].w>double(fog->start);
    if(!prepared.opacity) return true;
   }

@@ -75,7 +75,7 @@ struct Camera3DValue {
   Vec3D target{0,0,0};
   /// @brief Up direction.
   Vec3D up{0,1,0};
-  /// @brief Vertical field of view in degrees. A Flat camera does not use it, but it must be valid.
+  /// @brief Vertical field of view in degrees. Of a Flat camera it only sets how much of the sky shows.
   float fov_degrees=60;
   /// @brief Near clip distance in world units.
   float near_plane=0.1f;
@@ -85,8 +85,8 @@ struct Camera3DValue {
   /// projection/culling, never output size; scale the image to that display aspect.
   /// Values with an unrepresentable projection/frustum return InvalidCamera.
   float aspect_ratio=0;
-  /// @brief Perspective, or a flat (orthographic) view. Renderer3D does not draw ground shadows, round shadows,
-  /// particles, spot lights and the environment for a Flat camera yet; it leaves them out.
+  /// @brief Perspective, or a flat (orthographic) view. Renderer3D does not draw particles and water for a Flat
+  /// camera yet; it leaves them out.
   Projection3D projection=Projection3D::Perspective;
   /// @brief World units from the top to the bottom of a Flat camera's picture. Moving such a camera back does
   /// not change the size of anything, only what lies between near_plane and far_plane.
