@@ -705,21 +705,49 @@ void draws_effects() {
         }
 
         // Clouds have one size at any depth, and the box hides what is behind it.
-        size_t sizes[2]{};
         const Vec3D aside = sdk::vec3d_cross(look.toward, look.toward.y < -.9f ? Vec3D{0, 0, -1} : Vec3D{0, 1, 0});
-        for(int place = 0; place < 3; ++place) {
+        Vec3D forward, screen_right, screen_up;
+        CHECK(sdk::camera_basis3d(camera, forward, screen_right, screen_up));
+        const float metre = float(frame().height) / camera.view_height, away = 2.f / std::sqrt(float(sdk::vec3d_dot(aside, aside)));
+        // Draws it at a depth, moved by parts of a pixel.
+        const auto cloud_at = [&](float depth, float side, float x, float y) -> const Picture& {
             sdk::Particle3DValue cloud;
-            const float depth = place == 0 ? -12.f : 12.f, away = place == 2 ? 0 : 2.f / std::sqrt(float(sdk::vec3d_dot(aside, aside)));
-            cloud.position = {look.toward.x * depth + aside.x * away, look.toward.y * depth + aside.y * away, look.toward.z * depth + aside.z * away};
+            const auto place = [&](float toward, float a, float r, float u) { return toward * depth + a * side + (r * x + u * y) / metre; };
+            cloud.position = {place(look.toward.x, aside.x, screen_right.x, screen_up.x), place(look.toward.y, aside.y, screen_right.y, screen_up.y),
+                              place(look.toward.z, aside.z, screen_right.z, screen_up.z)};
             cloud.radius = .4f; cloud.opacity = 255; cloud.color = {255, 255, 255};
             OK(world.renderer->set_particles(&cloud, 1, error));
-            const Picture& seen = frame().draw(*world.renderer);
-            size_t changed = 0;
-            for(size_t i = 0; i < seen.size(); ++i) changed += seen[i] != bare[i];
-            if(place == 2) CHECK(changed == 0);
-            else sizes[place] = changed;
+            return frame().draw(*world.renderer);
+        };
+        CHECK(cloud_at(12, 0, 0, 0) == bare);
+        // World positions are rounded, so the cloud may lie a hair beside its place. Where the middle of a pixel meets
+        // the edge of a texel exactly, either texel is right; nothing else may differ.
+        constexpr float hair = .002f;
+        const Picture close[] = {cloud_at(-12, away, 0, 0), cloud_at(-12, away, hair, 0), cloud_at(-12, away, -hair, 0),
+                                 cloud_at(-12, away, 0, hair), cloud_at(-12, away, 0, -hair)};
+        const Picture& distant = cloud_at(12, away, 0, 0);
+        size_t covered = 0;
+        for(size_t i = 0; i < distant.size(); ++i) {
+            CHECK(std::any_of(std::begin(close), std::end(close), [&](const Picture& picture) { return picture[i] == distant[i]; }));
+            covered += distant[i] != bare[i];
         }
-        CHECK(sizes[0] > at_320(200) && sizes[0] == sizes[1]);
+        // Only the faint rim of the disc is lost to rounding.
+        const float radius = std::sqrt(float(covered) / 3.14159265f) / (.4f * metre);
+        CHECK(radius > .92f && radius < 1.01f);
+
+        // An effect that counts as twice as near comes forward by half the distance of a lens that sees as much as
+        // the screen shows, which a guard band does not change. The front of the box is half a metre before its middle.
+        if(look.toward.z == -1) {
+            const float shown = float(sdk::Renderer3D::screen_height()) / float(sdk::Renderer3D::output_scale() * frame().height);
+            const float forward_by = camera.view_height * shown * .8660254f * .5f;
+            for(const bool hidden : {false, true}) {
+                sdk::Particle3DValue cloud;
+                cloud.position = {0, 0, .5f - forward_by + (hidden ? -.1f : .1f)};
+                cloud.radius = .2f; cloud.closer = 2;
+                OK(world.renderer->set_particles(&cloud, 1, error));
+                CHECK((frame().draw(*world.renderer) == bare) == hidden);
+            }
+        }
     }
     std::puts("effects ok");
 }

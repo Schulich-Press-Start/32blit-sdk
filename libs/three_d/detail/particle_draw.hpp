@@ -232,7 +232,7 @@ public:
     // What a lens of 60 degrees sees from there is as tall.
     constexpr float lens = .8660254f;
     view.flat = flat;
-    view.lens = camera.view_height * lens;
+    view.lens = camera.view_height * lens * float(picture.shown_height) / float(picture.height);
     for(size_t i = 0; i < std::min(list.particle_count, capacity_); ++i) {
       const auto &particle = particles[i];
       const Vec3D offset = vec3d_subtract(particle.position, camera.position);

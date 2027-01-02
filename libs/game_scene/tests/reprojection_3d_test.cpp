@@ -575,6 +575,7 @@ namespace {
     sdk::ComponentPool<sdk::Rope3D> ropes{world, 16};
     sdk::ComponentPool<sdk::BuoyancyZone3D> buoyancy_zones{world, 16};
     sdk::ComponentPool<sdk::RoundShadow3D> round_shadows{world, 16};
+    sdk::ComponentPool<sdk::Lod3D> lods{world, 16};
     sdk::Scene3D scene{small_config()};
     sdk::SceneRuntime scenes;
     std::vector<std::shared_ptr<const std::string>> sources;
@@ -1042,6 +1043,37 @@ TEST(Reprojection3DGuardBand, AScreenSizedRenderIsTheCentreOfTheWiderFrame) {
     for(int x = 0; x < sw; ++x)
       different += screen.pixels[size_t(y * scale) * size_t(sw * scale) + x * scale] != frame.pixels[size_t(y + oy) * rw + x + ox];
   EXPECT_EQ(different, 0u);
+}
+
+// A wider picture is not a more distant view: the screen shows `view_height`, and that chooses the meshes.
+TEST(Reprojection3DGuardBand, AFlatCameraChoosesTheSameMeshesInEveryMode) {
+  Runtime runtime;
+  runtime.project.put("assets/small.mesh.json", "{\"version\":1,\"vertices\":[[-0.2,-0.2,0,0,0,1,0,1],[0.2,-0.2,0,0,0,1,1,1],"
+                                                "[0.2,0.2,0,0,0,1,1,0]],\"primitives\":[{\"indices\":[0,1,2]}]}");
+  runtime.project.put("lod.scene", "scene 1 Lod\nentity hero\n Transform3D\n"
+    " MeshRenderer3D mesh=assets/quad.mesh.json material=assets/red.material.json lighting=0\n"
+    " Lod3D dist_1=5.3 dist_2=50 mesh_1=assets/small.mesh.json\n"
+    "entity camera\n Transform3D z=5\n Camera3D far_plane=20\n");
+  ASSERT_TRUE(runtime.load("lod.scene")) << runtime.error.message;
+  Screen truth, shown;
+  sdk::Error3D error = sdk::Error3D::None;
+  auto camera = camera_at(0);
+  camera.projection = sdk::Projection3D::Flat;
+  for(const float height : {6.0f, 6.2f}) {
+    camera.view_height = height;
+    ASSERT_TRUE(runtime.scene.render(truth.surface, error, &camera));
+    const size_t red = size_t(std::count_if(truth.pixels.begin(), truth.pixels.end(), [](uint16_t pixel) { return pixel & 31; }));
+    // The mesh for a near view is two metres wide.
+    const float metre = float(truth.surface.bounds.h) / height;
+    EXPECT_EQ(float(red) > metre * metre, height < 6.1f);
+    for(const auto mode : {sdk::ReprojectionMode3D::Off, sdk::ReprojectionMode3D::Overlap, sdk::ReprojectionMode3D::Always}) {
+      if(mode != sdk::ReprojectionMode3D::Off && !sdk::Reprojection3D::available()) continue;
+      sdk::Reprojection3D reprojection(runtime.scene, traced(mode));
+      for(int i = 0; i < 2; ++i) ASSERT_TRUE(reprojection.render(shown.surface, camera, {}, error)) << sdk::error_text(error);
+      reprojection.stop();
+      EXPECT_EQ(differing(shown, truth), 0u) << int(mode) << " " << height;
+    }
+  }
 }
 
 TEST(Reprojection3DGuardBand, ASmallMoveWarpsWithoutEdgeHoles) {
