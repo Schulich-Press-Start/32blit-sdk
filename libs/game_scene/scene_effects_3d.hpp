@@ -279,6 +279,14 @@ BLIT3D_VARIANT_BEGIN
       return false;
     }
 
+    // In an editor: shows an effect `ms` after its start. Only going back plays it from the beginning.
+    void seek(Source &source, uint32_t ms, const Affine3D &pose) noexcept {
+      auto *play = find(source.own);
+      if(!play || play->elapsed > ms || play->stopping) play = begin(source, &pose);
+      if(!play) return;
+      source.own = play->id;
+      advance(*play, ms - play->elapsed, false);
+    }
     // One fixed step. `pose_of(object)` returns the world pose, or null for an entity that is gone.
     template<class PoseOf> void step(uint32_t ms, PoseOf &&pose_of) noexcept {
       for(auto &play : plays_) {

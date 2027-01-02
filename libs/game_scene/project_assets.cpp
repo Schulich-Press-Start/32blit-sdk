@@ -101,6 +101,7 @@ namespace sdk {
     // path() caches names, including absent files. Resolve the original name again:
     // a cached target or any of its parent directories may since have been replaced.
     path(name);
+    if(substitutes_.find(name) != substitutes_.end()) return (root_ / fs::u8path(name)).lexically_normal();
     std::error_code error;
     const auto resolved = fs::canonical(root_ / fs::u8path(name), error);
     if(error) throw ProjectAssetError(name, "File is missing or cannot be resolved as a regular file.");
@@ -127,6 +128,14 @@ namespace sdk {
     prune_map(animations3d_, [](const auto &entry) { return entry.expired(); });
   }
 
+  void ProjectAssets::substitute(std::string_view name, std::string contents) {
+    path(name);
+    jsons_.erase((root_ / fs::u8path(name)).lexically_normal());
+    if(contents.empty()) {
+      if(const auto found = substitutes_.find(name); found != substitutes_.end()) substitutes_.erase(found);
+    } else substitutes_.insert_or_assign(std::string(name), std::move(contents));
+  }
+
   std::string ProjectAssets::read(const fs::path &path, std::string_view name, size_t limit) {
     std::error_code error;
     if(!fs::is_regular_file(path, error) || error)
@@ -146,6 +155,7 @@ namespace sdk {
   std::shared_ptr<const std::string> ProjectAssets::text(std::string_view name, size_t limit) {
     prune();
     const auto &resolved = resource_path(name);
+    if(const auto found = substitutes_.find(name); found != substitutes_.end()) return std::make_shared<const std::string>(found->second);
     if(const auto found = texts_.find(resolved); found != texts_.end()) {
       if(auto value = found->second.resource.lock()) {
         if(found->second.source_size > limit)

@@ -173,6 +173,8 @@ class Painter {
 public:
   struct Summary {
     uint16_t drawn = 0, shrunk = 0, groups = 0;
+    // The part of `pixels` that pictures and meshes cover.
+    uint32_t image_pixels = 0;
     uint32_t pixels = 0;
   };
 
@@ -452,6 +454,8 @@ private:
       pixels = total(largest);
     }
     summary_.pixels += uint32_t(pixels);
+    for(size_t i = 0; i < count_; ++i) pixels -= covered(sprites_[i], picture, largest);
+    summary_.image_pixels += uint32_t(std::max(pixels, 0.0f));
     for(size_t i = 0; i < count_; ++i) {
       auto &sprite = sprites_[i];
       if(sprite.radius_y <= largest) continue;
@@ -640,7 +644,7 @@ private:
       fixed += add_mesh(group, mesh, view, red, opacity);
       if(group.count) ++group_count;
     }
-    summary_.pixels = uint32_t(fixed);
+    summary_.pixels = summary_.image_pixels = uint32_t(fixed);
     const float largest = fit(picture, std::max(float(pixel_limit) - fixed, float(pixel_limit) * .25f), group_count);
     for(size_t i = 0; i < group_count; ++i) {
       auto &group = groups_[i];

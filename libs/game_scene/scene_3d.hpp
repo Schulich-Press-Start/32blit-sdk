@@ -92,6 +92,8 @@ namespace sdk {
     /// @brief Ragdolls the last update() still had to move. One that has come to rest is not counted
     /// and costs nothing.
     uint32_t moving_ragdolls = 0;
+    /// @brief See-through triangles of effect meshes in the last rendered frame.
+    size_t effect_triangles = 0;
     /// @brief Live particles of every Vfx3D and ParticleEmitter3D. `session` tells how many were drawn.
     uint32_t particles = 0;
     /// @brief Particles that were not born because an emitter's pool was full, since each emitter last
@@ -638,6 +640,11 @@ namespace sdk {
     /// @param play What a play_effect function returned.
     /// @return true until it has ended.
     bool effect_playing(EffectPlay3D play) const noexcept;
+    /// @brief Authoring-only: show one entity's effect file at a moment instead of playing it.
+    /// @param document_index Object index in the document, an entity with a Vfx3D that has an asset.
+    /// @param time_ms Time since the effect started. In a looping effect it goes on counting from round to round.
+    /// @return false for any other object, or while a game runs the scene.
+    bool preview_effect(uint32_t document_index, uint32_t time_ms) noexcept;
     /// @brief Authoring-only: play the particle effects of a scene that is not running. Effects that play
     /// once start again after a short pause. Performs no allocation.
     /// @param elapsed_ms Time since the last call in milliseconds.

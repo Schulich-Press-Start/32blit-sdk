@@ -174,12 +174,12 @@ struct ParticlePicture3D {
   Fog3DValue fog{};
 };
 
-BLIT3D_VARIANT_BEGIN
 /// @brief Turn settings into a recipe, which you can change further before preparing it.
 /// @param settings A preset and its adjustments. Values out of range are clamped.
 /// @return The recipe.
 ParticleRecipe3D particle_recipe3d(const ParticleSettings3D &settings) noexcept;
 
+BLIT3D_VARIANT_BEGIN
 /// @brief Check that a recipe's values are finite and in range.
 /// @param recipe The recipe.
 /// @return true when it can be played.
@@ -299,7 +299,9 @@ private:
 /// particles together with alpha billboards.
 class ParticlePainter3D {
 public:
+  /// @brief Create a painter without memory; call prepare() before draw().
   ParticlePainter3D();
+  /// @brief Free what prepare() allocated.
   ~ParticlePainter3D();
   ParticlePainter3D(const ParticlePainter3D &) = delete;
   ParticlePainter3D &operator=(const ParticlePainter3D &) = delete;

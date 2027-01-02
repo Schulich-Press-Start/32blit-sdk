@@ -4573,6 +4573,17 @@ BLIT3D_VARIANT_BEGIN
     state->effects.replay(elapsed_ms,[state](uint32_t index) { return Impl::live_pose(*state,index); });
     return true;
   }
+  bool Scene3D::preview_effect(uint32_t document_index, uint32_t time_ms) noexcept {
+    auto *state=impl_->active.get();
+    if(!state || state->runtime) return false;
+    for(auto &source:state->effects.sources) {
+      const auto &object=state->objects[source.object];
+      if(object.document_index!=document_index || !source.asset) continue;
+      state->effects.seek(source,time_ms,object.world);
+      return true;
+    }
+    return false;
+  }
   EffectPlay3D Scene3D::play_effect(Entity effect) noexcept { return play_effect_on(effect,effect); }
   EffectPlay3D Scene3D::play_effect_on(Entity effect, Entity target) noexcept {
     return impl_->play_effect(effect,[&](Prepared3D &state,auto &source) -> uint32_t {
@@ -5357,6 +5368,7 @@ BLIT3D_VARIANT_BEGIN
       result.triggers = uint32_t(impl_->active->trigger_objects.size());
       impl_->active->particles.count(result.particles, result.dropped_particles);
       impl_->active->effects.count(result.particles, result.dropped_particles);
+      for(const auto &mesh : impl_->active->shown_particles.particle_meshes) result.effect_triangles += mesh.index_count / 3;
     }
     return result;
   }

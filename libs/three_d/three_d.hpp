@@ -410,6 +410,9 @@ struct Stats3D {
   uint32_t particle_pixels=0;
   /// @brief See-through pictures and meshes the last render drew with its particles.
   uint16_t particle_images=0;
+  /// @brief The part of `particle_pixels` that those pictures and meshes covered. One of their pixels takes
+  /// about four times as long as one of a particle.
+  uint32_t particle_image_pixels=0;
 };
 
 BLIT3D_VARIANT_BEGIN

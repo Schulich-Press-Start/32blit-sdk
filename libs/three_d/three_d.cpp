@@ -1937,7 +1937,7 @@ Stats3D Renderer3D::stats() const noexcept {
  Stats3D result;result.resource_bytes=impl_->resource_bytes;result.reused_bands=impl_->last_reused_bands;
  if(impl_->particles) {
   const auto& drawn=impl_->particles->painter.summary();
-  result.particles=drawn.drawn;result.shrunk_particles=drawn.shrunk;result.particle_pixels=drawn.pixels;result.particle_images=drawn.groups;
+  result.particles=drawn.drawn;result.shrunk_particles=drawn.shrunk;result.particle_pixels=drawn.pixels;result.particle_images=drawn.groups;result.particle_image_pixels=drawn.image_pixels;
  }
  for(uint16_t i=0;i<impl_->config.max_meshes;++i) if(impl_->meshes[i].object) ++result.meshes;
  for(uint16_t i=0;i<impl_->config.max_textures;++i) if(impl_->textures[i].object) ++result.textures;
